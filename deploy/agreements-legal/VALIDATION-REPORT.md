@@ -1,4 +1,35 @@
-# Validation report: package 5.6.0-legal.1 (TFSC Agreements 5.6.0) for legal.24-7consultancy.cloud
+# Validation report: package 5.6.0-legal.2 (TFSC Agreements 5.6.0) for legal.24-7consultancy.cloud
+
+## 0. Package 5.6.0-legal.2: authenticated pre-update copies (sandbox; nothing was run on your VPS)
+
+Only the backup authentication changed from 5.6.0-legal.1 (CHANGELOG-LEGAL.md). Tested on the simulated production of
+sections 1–3, in its real backup container (`tfsc-postgres:20261110-c803dc9`: Alpine, OpenSSL 3.5, busybox sh, xxd),
+with the package ZIP itself:
+
+| # | Test | Result |
+|---|---|---|
+| 1 | HMAC correctness | a record written by `backup-auth.sh` equals PBKDF2-HMAC-SHA256 + HMAC-SHA256 recomputed independently with Python's `hashlib`/`hmac` |
+| 2 | Preflight | new checks pass (`xxd`; openssl with `-saltlen`); PREFLIGHT PASSED |
+| 3 | `agreements.sh predump` / `update` | the copy is written, authenticated (`.auth`, 303 bytes), authenticated again before the full pg_restore read and before the table list; update to 5.6.0 completed |
+| 4 | A valid copy passes | `verify` exit 0, with and without the database name; another database name is refused (the database is authenticated) |
+| 5 | Encrypted copy modified | one byte in the middle, the first byte (openssl header), one byte appended, the last block removed, another real copy put in its place: all **AUTHENTICATION FAILED**, in `verify`, `check`, `list` and `restore` |
+| 6 | Record modified | created time, database, size, salt, iteration count (raised; lowered below 600000), encryption line, file name, last HMAC digit, copy and record renamed together: all refused |
+| 7 | Record missing or malformed | missing: exit 2 "UNAUTHENTICATED" (also in `restore`); empty, random bytes, HMAC line missing, extra line, Windows line endings, final newline missing, double space, upper-case HMAC, unknown format version, record is a directory, copy missing: all refused |
+| 8 | Wrong passphrase | refused, nothing decrypted |
+| 9 | **No decryption or restore after a failure** | every openssl and pg_restore call was logged by a wrapper: after each of the 34 refusals in this table (33 tampered, missing, malformed or legacy cases and the wrong passphrase) there was no `openssl enc -d` and no `pg_restore` call. A `restore` of a tampered copy left the database exactly as it was (a change made after the copy was still there) |
+| 10 | Secrets | while verify, check and list ran, every process command line in the backup container and on the host was sampled, and every openssl/pg_restore argument logged: neither the passphrase nor the derived key appeared there, in any output or in the predump log. openssl only ever gets `-pass env:PGBACKREST_REPO1_CIPHER_PASS` |
+| 11 | Restore F.1 exactly as written | step 1 printed AUTHENTICATED; step 2 restored database `tfsc` (the change made after the copy was undone; users, clients, envelopes and documents as in the copy) |
+| 12 | Update stops on failure | a sandbox-sabotaged helper changed the copy after authenticating it: the update stopped with "failed authentication", no build, no migration, no switch, same web container, image and database revision |
+| 13 | Legacy copies | the two copies made by 5.6.0-legal.1 (no `.auth`): refused by the tool with the UNAUTHENTICATED warning (exit 2); the legacy procedure F.2 decrypted one completely into pg_restore; both copies byte for byte unchanged and not given an `.auth` afterwards |
+| 14 | Checks | `validate-release.sh` on the package: RELEASE CHECK PASSED (`sh -n backup-auth.sh`, ShellCheck on agreements.sh and validate-release.sh, backup-auth.sh present); ShellCheck (busybox dialect) on `backup-auth.sh`: no warnings |
+
+Known limit: `verify` and the decryption that follows read the copy twice from `/backups` (root and the backup
+container only can write there). Authentication proves the copy as read during `verify`.
+
+Sections 1–6 below are the rehearsals of 5.6.0-legal.1. The application in 5.6.0-legal.2 is identical.
+
+---
+
 
 **Nothing here was run on your VPS.** Every result below comes from a sandbox: Linux, Docker Engine, Docker Compose
 **v5.6.0** (the official release binary), Chromium. The sandbox contains a simulated production built from the facts you
