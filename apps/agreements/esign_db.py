@@ -64,6 +64,21 @@ documents = Table(
 )
 Index('ix_esign_docs_source', documents.c.source_document_id)
 
+# What an uploaded agreement was recognised as (release 5.5, agreement_reader.py): the generated agreement it came from (by the
+# reference printed on it) or the type its title names, what the sender changed in Word, and the values the record and Client
+# Success take from it. One row per uploaded document that was recognised; removed with the document.
+document_facts = Table(
+    'esign_document_facts', meta,
+    Column('document_id', String(32), primary_key=True),      # esign_documents.id
+    Column('contract_id', String(64), nullable=True),          # the generated agreement's contract (reference found)
+    Column('how', String(20), nullable=False),                 # reference | title | chosen
+    Column('changes', JSON, nullable=False),                   # [{before, after, context, applied}]
+    Column('values', JSON, nullable=False),                    # {effective_date, baa_effective_date, services: {index: {field: value}}}
+    Column('note', String(300), nullable=False),
+    Column('created', Float, nullable=False),
+    Column('created_by', String(32), nullable=True),
+)
+
 recipients = Table(
     'esign_recipients', meta,
     Column('id', String(32), primary_key=True),

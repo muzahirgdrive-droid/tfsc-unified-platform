@@ -233,6 +233,20 @@ def gather(c, actor: dict, test: str = 'real', client_ids: list[str] | None = No
     return rows, facts
 
 
+def signed_on_file(c, client_id: str, entity: str) -> dict:
+    """What this client has signed with this company, whoever sent it: {kind: {'date', 'source'}} (the earliest of each kind).
+
+    Used before generating: a signed BAA is never generated again by accident. Every sender's envelopes count here (a
+    colleague's signed BAA is still the client's signed BAA); only dates and kinds are returned."""
+    test = c.execute(select(db.clients.c.test).where(db.clients.c.id == client_id)).scalar()
+    everyone = {'id': '', 'role': 'super_admin', 'companies': list(ENTITIES)}
+    _, facts = gather(c, everyone, 'all' if test else 'real', [client_id])
+    f = facts.get(client_id)
+    if not f:
+        return {}
+    return {k: {'date': v['date'], 'source': v['source']} for (e, k), v in f['signed'].items() if e == entity and k in TAG_KINDS}
+
+
 def first_baa(f: dict, company: str = '') -> dict | None:
     items = [dict(v, entity=k) for k, v in f['baa'].items() if not company or k == company]
     if not items:

@@ -355,6 +355,29 @@ def output_path(raw,a):
     if not db.LOCAL and not root.is_relative_to(db.OUTPUT):raise HTTPException(403,'Choose a folder inside the configured contract storage.')
     return root
 
+def keep_signed_baa(c,a,d,payload):
+    """A client's signed BAA with a company is never generated again by accident: generating one asks for a reason."""
+    if 'baa' not in d.get('document_types',[]) or d.get('test') is True:return
+    import client_records,clients as client_profiles
+    found=client_profiles.visible_client(c,a,d['client_name']) if not d.get('id') else None
+    cid=d.get('id') or (found[0] if found else None)
+    done=client_records.signed_on_file(c,cid,d['entity']).get('baa') if cid else None
+    if not done:return
+    reason=' '.join(str(payload.get('replace_signed_baa') or '').split())[:300]
+    if len(reason)<5:
+        when=done['date'] and ' on '+__import__('datetime').date.fromisoformat(done['date']).strftime('%B %-d, %Y') or ''
+        raise HTTPException(409,f"{d['client_name']} already signed a Business Associate Agreement with {get_entity(d['entity'])['short']}{when}. "
+                                "It is not generated again: untick BAA to generate only the other agreements, or choose Replace the signed BAA and give the reason.")
+    db.log(c,a,'contract.baa_replaced',cid,{'entity':d['entity'],'signed_on':done['date'],'reason':reason})
+
+@app.get('/api/clients/{id}/on-file')
+def on_file(id:str,request:Request,entity:str=''):
+    """What the client has signed with a company (BAA, Services Agreement, NDA: date and source), for the agreement builder."""
+    import client_records
+    with db.engine.connect() as c:
+        a=sec.get_actor(request,c);client_allowed(c,a,id);sec.ensure_company(a,entity)
+        return {'signed':client_records.signed_on_file(c,id,entity)}
+
 @app.post('/api/generate')
 def generate(payload:dict,request:Request):
     if db.LOCAL and (db.DATA/'stop-request.json').exists():raise HTTPException(503,'The application is stopping. Start TFSC Compliance again before generating.')
@@ -375,6 +398,7 @@ def generate(payload:dict,request:Request):
             if not (signer['signatory'] or '').strip() or not (signer['title'] or '').strip():
                 raise HTTPException(400,f"Add who signs for {get_entity(d['entity'])['short']} (name and title) in Admin › Company settings before generating agreements.")
             check_services(a,d)
+            keep_signed_baa(c,a,d,payload)
             d['output_root']=str(output_path(d['output_root'],a))
             old=c.execute(select(db.jobs).where(db.jobs.c.owner_id==a['id'],db.jobs.c.key==key)).mappings().first()
             if old:return {'job_id':old['id'],'state':old['state']}
@@ -576,7 +600,7 @@ import integration_v1
 integration_v1.install(app)   # read-only feed for OCS (/api/integration/v1, release 5.3)
 import reminders
 reminders.install(app)        # reminder rules, do-not-remind list, Reminder centre, signer stop link (release 5.4)
-PUBLIC={'styles.css','tfsc.css','portal.css','ui.css','marks.css','login.js','sign.js','sign.css','verify.js','verify.css','resilient.js','session.js'}
+PUBLIC={'styles.css','tfsc.css','portal.css','ui.css','marks.css','house.css','login.js','sign.js','sign.css','verify.js','verify.css','resilient.js','session.js'}
 PRIVATE={'reminders.js','integrations.js','catalog.js','followups.js','app.js','format_guard.js','studio.js','portal.js','reviews.js','esign.js','esign.css','clients.js','clients.css','home.js','reports.js','admin.js','records.js','records.css'}
 @app.get('/{name}')
 def static_file(name:str,request:Request,v:str=''):
@@ -584,7 +608,7 @@ def static_file(name:str,request:Request,v:str=''):
     # served without a database round trip and cached by the browser under the release fingerprint.
     if name not in PRIVATE and name not in PUBLIC:return not_found(request)
     return FileResponse(db.APP/name,headers={'Cache-Control':static_assets.cache_header(v)})
-ASSETS=re.compile(r'tfsc-logo\.png|brand/(scribe|ehs|24-7)\.png|fonts/(Poppins-Regular\.ttf|Poppins-SemiBold\.ttf|Inter-var\.woff2|sig-[a-z]+\.ttf)')
+ASSETS=re.compile(r'tfsc-logo\.png|brand/(scribe|ehs|24-7)\.png|fonts/(Poppins-Regular\.ttf|Poppins-SemiBold\.ttf|Inter-var\.woff2|Outfit-[47]00\.woff2|sig-[a-z]+\.ttf)')
 @app.get('/assets/{name:path}')
 def asset(name:str):
     # Logos and fonts only (signature styles, the interface typeface); never the letterhead templates.

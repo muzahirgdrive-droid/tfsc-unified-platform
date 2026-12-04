@@ -301,6 +301,14 @@ def _portal_agreements(c, client_id: str) -> list[dict]:
                        .where(esign_documents.c.envelope_id.in_(ids), esign_documents.c.source != 'attachment')
                        .order_by(esign_documents.c.envelope_id, esign_documents.c.position)).mappings():
         docs.setdefault(d['envelope_id'], []).append(dict(d))
+    # an uploaded copy of an agreement generated here (changed in Word, then saved as PDF) carries that agreement's contract and
+    # the values read from the copy (agreement_reader): Client Success gets the agreement as signed
+    import agreement_reader
+    recognized = agreement_reader.facts_of(c, [d['id'] for ds in docs.values() for d in ds if d['source'] != 'generated'])
+    more = {f['contract_id'] for f in recognized.values() if f['contract_id']} - set(contracts)
+    if more:
+        contracts.update({r['id']: dict(r) for r in c.execute(select(db.contracts.c.id, db.contracts.c.payload, db.contracts.c.test)
+                                                              .where(db.contracts.c.id.in_(list(more)))).mappings()})
     people: dict[str, list] = {}
     for r in c.execute(select(recipients.c.id, recipients.c.envelope_id, recipients.c.name, recipients.c.email, recipients.c.role_name, recipients.c.signed_at,
                               recipients.c.routing_order, recipients.c.created)
@@ -320,9 +328,15 @@ def _portal_agreements(c, client_id: str) -> list[dict]:
                 e['options'].setdefault((f['document_id'], f['label']), m.group(1))
                 e['options'].setdefault((None, f['label']), m.group(1))
     out = []
+    def payload_of(contract_id):
+        value = (contracts.get(contract_id) or {}).get('payload') if contract_id else None
+        return value if isinstance(value, dict) else None
+
     for e in rows:
-        payload = (contracts.get(e['contract_id']) or {}).get('payload') if e['contract_id'] else None
-        payload = payload if isinstance(payload, dict) else None
+        payload = payload_of(e['contract_id'])
+        if payload is None:      # an envelope started from the client: the contract its recognized documents came from
+            payload = next((payload_of(recognized[d['id']]['contract_id']) for d in docs.get(e['id'], []) if d['id'] in recognized
+                            and recognized[d['id']]['contract_id']), None)
         signers, company_signer = [], {}
         marks = filled.get(e['id'], {'titles': {}, 'options': {}})
         for r in people.get(e['id'], []):
@@ -339,7 +353,12 @@ def _portal_agreements(c, client_id: str) -> list[dict]:
         if e['certificate_sha256'] and e['certificate_size']:
             certificate = {'document_ref': f"c-{e['id']}", 'role': 'certificate', 'filename': f"Certificate of Completion {e['ref']}.pdf", 'mime': 'application/pdf',
                            'sha256': e['certificate_sha256'], 'size': int(e['certificate_size']), 'pages': None}
+        envelope_payload = payload
         for d in docs.get(e['id'], []):
+            payload = envelope_payload
+            known = recognized.get(d['id'])
+            if known:
+                payload = agreement_reader.apply(payload_of(known['contract_id']) or payload, known['values'])
             agreement = str(d['agreement'] or '')
             custom_key = agreement if agreement.startswith('x_') else ''
             kind = 'custom' if custom_key else client_records.kind_of_document(d['agreement'], d['name'])

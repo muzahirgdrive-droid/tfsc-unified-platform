@@ -1128,3 +1128,32 @@ input.is-locked{background:var(--surface-2,#f3f5f8);color:var(--ink-2,#3b4658);c
 .stop-ok{width:52px;height:52px;border-radius:50%;background:#e7f6ee;color:#137a43;display:grid;place-items:center;margin:0 auto 12px;font-size:26px;font-weight:800}
 .rem-save{margin-top:14px}
 .rem-days{margin-top:2px}
+/* 5.5: a BAA already signed is kept (agreement builder) */
+.document-card.is-on-file{background:#f7faf8;border-color:#d5e6dc}
+.on-file{margin:-4px 0 4px;padding:12px 14px;border-left:3px solid #2e7d5b;background:#f4f9f6;border-radius:0 8px 8px 0;font-size:12px;line-height:1.55;color:var(--ink)}
+.on-file p{margin:0 0 6px}.on-file strong{color:#1f5f43}
+.on-file label{display:block;font-size:12px;font-weight:600;margin:0 0 6px}.on-file input{margin-bottom:8px}
+.on-file-actions{display:flex;gap:14px;align-items:center}
+.link-button{border:0;background:none;padding:0;color:var(--primary,#1F55D6);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+/* 5.5: what each uploaded document is (send for signature) */
+.doc-types{margin:16px 0 4px;border-top:1px solid var(--line,#e3e9ee);padding-top:14px}
+.doc-types h3{font-size:13px;margin:0 0 10px;font-weight:650}
+.doc-type{padding:10px 0;border-bottom:1px dashed var(--line,#e3e9ee)}.doc-type:last-child{border-bottom:0}
+.doc-type-head{display:flex;gap:12px;align-items:center;justify-content:space-between}.doc-type-head strong{font-size:13px;overflow-wrap:anywhere}
+.doc-type-head select{width:auto;min-width:230px;min-height:34px;padding:5px 9px}
+.doc-type p{margin:6px 0 0}
+.doc-changes{margin:6px 0 0;padding-left:18px;font-size:12px;line-height:1.7}
+.doc-changes .ctx{color:var(--muted,#6b7a86)}
+.doc-changes del{color:#9b2c22;background:#fbecea;text-decoration:line-through;padding:0 3px;border-radius:3px}
+.doc-changes ins{color:#1f5f43;background:#e8f4ec;text-decoration:none;padding:0 3px;border-radius:3px}
+.doc-changes .applied{margin-left:8px;font-size:11px;color:#1f5f43;font-weight:600}
+.doc-type .warn{color:#8a5a00}
+@media(max-width:640px){.doc-type-head{flex-direction:column;align-items:stretch}.doc-type-head select{min-width:0;width:100%}}
+/* 5.5: a dialog never grows past the window: its body scrolls and its buttons stay in view (Create user at 1366x768) */
+dialog.portal-dialog[open]{display:flex;flex-direction:column;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px)}
+dialog.portal-dialog>.dialog-heading{flex:none}
+dialog.portal-dialog>.dialog-body,dialog.portal-dialog .dialog-form>.dialog-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
+dialog.portal-dialog .dialog-form{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;margin:0}
+dialog.portal-dialog .dialog-form>.dialog-footer{flex:none;position:relative;box-shadow:0 -1px 0 var(--line,#e3e9ee)}
+.dialog-footer-actions{display:flex;gap:10px;align-items:center}
+@media(max-width:520px){dialog.portal-dialog[open]{max-height:calc(100dvh - 12px)}.dialog-footer-actions{width:100%}.dialog-footer-actions .button{flex:1}}

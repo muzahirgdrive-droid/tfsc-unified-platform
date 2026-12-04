@@ -373,11 +373,58 @@ def _page_number(lines: list[dict], height: float) -> dict | None:
     return None
 
 
-def initials_spot(page, size: list[float], lines: list[dict], generated: bool, slot: int = 0) -> dict:
-    """A free spot for one signer's initials on a page. Agreements generated here: in the band between the body text and the
-    footer, on the side away from the page counter. Other documents: the first free corner, bottom-right first."""
+INK_DPI = 36
+INK_PAGES = 80
+
+
+def page_ink(raw: bytes, count: int) -> dict:
+    """{page number: greyscale image at INK_DPI} for the first pages: what is drawn on them (logos, letterhead bands, lines,
+    stamps), which the text layer does not show. Empty when the renderer is not available: then only text is avoided."""
+    from PIL import Image as PILImage
+    count = min(count, INK_PAGES)
+    if count < 1:
+        return {}
+    tool = os.getenv('PDFTOPPM_BIN', 'pdftoppm')
+    try:
+        with tempfile.TemporaryDirectory(prefix='tfsc-ink-') as work:
+            source = Path(work) / 'in.pdf'
+            source.write_bytes(raw)
+            result = subprocess.run([tool, '-f', '1', '-l', str(count), '-r', str(INK_DPI), '-gray', str(source), str(Path(work) / 'p')], capture_output=True, timeout=90)
+            if result.returncode:
+                return {}
+            out = {}
+            for path in Path(work).glob('p-*.pgm'):
+                with PILImage.open(path) as im:
+                    out[int(path.stem.rsplit('-', 1)[1])] = im.convert('L').copy()
+            return out
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+
+
+def _inked(image, size: list[float], box: dict, pad: float = 4) -> bool:
+    """True when anything is drawn under the box (or within `pad` points of it)."""
+    if image is None:
+        return False
+    k = image.width / size[0]
+    area = (max(0, int((box['x'] - pad) * k)), max(0, int((box['y'] - pad) * k)),
+            min(image.width, int((box['x'] + box['w'] + pad) * k) + 1), min(image.height, int((box['y'] + box['h'] + pad) * k) + 1))
+    if area[2] <= area[0] or area[3] <= area[1]:
+        return True
+    return image.crop(area).getextrema()[0] < 225
+
+
+def initials_spot(page, size: list[float], lines: list[dict], generated: bool, slot: int = 0, ink=None) -> dict:
+    """A free spot for one signer's initials on a page, never on the letterhead.
+
+    Agreements generated here (and recognized copies of them): in the band between the body text and the footer, on the side
+    away from the page counter. Every other document, and whenever that band is not clear: the lowest spot, bottom right
+    first, where nothing is written or drawn (text, letterhead artwork, logos, lines), so the initials sit in the clear band
+    just above a footer, never on it."""
     width, height = size[0], size[1]
     w, h = INITIALS
+
+    def free(box):
+        return not _overlaps(box, lines) and not _inked(ink, size, box)
     if generated:
         number = _page_number(lines, height)
         if number:
@@ -385,18 +432,23 @@ def initials_spot(page, size: list[float], lines: list[dict], generated: bool, s
             lowest = max((t['base'] for t in body), default=height * 0.75)
             left = min((t['x'] for t in body), default=54.0)
             bottom = number['base'] + 4
-            top = max(lowest + 5, bottom - h)
+            top = max(lowest + 6, bottom - h)                     # clear of the last line's descenders
             box = {'x': round(left + slot * (w + 8), 1), 'y': round(top, 1), 'w': w, 'h': round(max(16.0, min(h, bottom - top)), 1)}
-            if number['x'] > width / 2 or box['x'] + w < number['x'] - 6:
+            if (number['x'] > width / 2 or box['x'] + w < number['x'] - 6) and not _inked(ink, size, box, pad=0):
                 return box
-    corners = [(width - 28 - w - slot * (w + 8), height - 30 - h), (28 + slot * (w + 8), height - 30 - h),
-               (width - 28 - w - slot * (w + 8), 24), (28 + slot * (w + 8), 24)]
-    for x, y in corners:
+    right, left = width - 28 - w - slot * (w + 8), 28 + slot * (w + 8)
+    y = height - 30 - h
+    while y > height * 0.5:
+        for x in (right, left):
+            box = {'x': round(x, 1), 'y': round(y, 1), 'w': w, 'h': h}
+            if free(box):
+                return box
+        y -= 4
+    for x, y in ((right, 24), (left, 24)):
         box = {'x': round(x, 1), 'y': round(y, 1), 'w': w, 'h': h}
-        if not _overlaps(box, lines):
+        if free(box):
             return box
-    x, y = corners[0]
-    return {'x': round(x, 1), 'y': round(y, 1), 'w': w, 'h': h}
+    return {'x': round(right, 1), 'y': round(height - 30 - h, 1), 'w': w, 'h': h}
 
 
 def suggest(raw: bytes, generated: bool, signers: int = 1) -> dict:
@@ -452,7 +504,9 @@ def suggest(raw: bytes, generated: bool, signers: int = 1) -> dict:
                 top = min(lowest + 30 + i * 62, size[1] - 70)
                 blocks.append({'page': number, 'fields': [{'kind': 'signature', 'x': round(left, 1), 'y': round(top, 1), 'w': 170.0, 'h': 40.0},
                                                           {'kind': 'date_signed', 'x': round(left + 196, 1), 'y': round(top + 24, 1), 'w': 110.0, 'h': 15.0}]})
-    initials = [[initials_spot(page, size, lines, generated, slot) for page, size, lines in pages] for slot in range(max(1, signers))]
+    ink = page_ink(raw, len(pages))
+    initials = [[initials_spot(page, size, lines, generated, slot, ink.get(number)) for number, (page, size, lines) in enumerate(pages, start=1)]
+                for slot in range(max(1, signers))]
     return {'blocks': blocks, 'initials': initials, 'generated': bool(anchors)}
 
 

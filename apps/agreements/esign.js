@@ -654,6 +654,58 @@
     const body = el("div", "wizard-body"); s.append(head, body); return [s, body];
   }
 
+  // What each uploaded PDF is. A copy of an agreement generated here is recognized by the reference printed on it (with what
+  // was changed in Word); any other PDF is read by its title, or the sender says what it is. Only a BAA, Services Agreement
+  // or NDA changes the client's status and goes to Client Success.
+  const KIND_NAMES = {baa: "Business Associate Agreement", services: "Services Agreement", nda: "Mutual NDA", other: "Other document"};
+  function documentTypes(e, uploads) {
+    const box = el("div", "doc-types");
+    box.append(el("h3", "", uploads.length > 1 ? "Your uploaded files" : "Your uploaded file"));
+    const shortRef = ref => ref ? `${ref.slice(0, 9)}…${ref.slice(-4)}` : "";
+    uploads.forEach(d => {
+      const row = el("div", "doc-type"), r = d.recognized || {};
+      const head = el("div", "doc-type-head"), title = el("div", "doc-type-title");
+      title.append(el("strong", "", d.agreement ? (KIND_NAMES[d.agreement] || d.name) : "Not yet identified"), el("small", "", d.name));
+      const kind = select(Object.entries(KIND_NAMES), d.agreement || "other");
+      kind.setAttribute("aria-label", `What ${d.name} is`);
+      kind.addEventListener("change", async () => {
+        try { await save(true); const env = await api(`/api/esign/envelopes/${e.id}/documents/${d.id}/agreement`, {agreement: kind.value}); await openEditor(env.id, env); ok(`${d.name}: ${KIND_NAMES[kind.value]}.`); }
+        catch (err) { kind.value = d.agreement || "other"; fail(err); }
+      });
+      const pick = el("label", "doc-type-pick"); pick.append(el("span", "", "This is"), kind);
+      head.append(title, pick); row.append(head);
+      const client = e.client || "the client";
+      const said = r.how === "reference" ? `This is your edited copy of agreement ${shortRef(r.contract_id)}, which was generated here. ${client}'s status and Client Success will go by this copy.`
+        : r.how === "title" ? "We read the type from its title. If that's wrong, change it here."
+        : r.how === "chosen" ? "You set the type yourself."
+        : `We couldn't tell what this is. Pick the type so it counts on ${client}'s record. Leave it as Other if it isn't a BAA, Services Agreement or NDA.`;
+      const p = el("p", "said small", said); if (r.contract_id) p.title = r.contract_id; row.append(p);
+      const changes = (r.changes || []).filter(x => !/^TFSC-?[0-9A-F]{32},?$/i.test(x.before));
+      if (r.how === "reference") {
+        if (!changes.length) row.append(el("p", "small muted", "The wording is the same as the generated agreement."));
+        else {
+          row.append(el("p", "small", changes.length === 1 ? "You made one change in Word:" : `You made ${changes.length} changes in Word:`));
+          const list = el("ul", "doc-changes");
+          changes.slice(0, 12).forEach(x => {
+            const li = el("li");
+            if (x.applied) li.append(el("span", "what", `${x.applied[0].toUpperCase()}${x.applied.slice(1)}`));
+            else if (x.context) li.append(el("span", "ctx", `…${x.context.split(" ").slice(-6).join(" ")}`));
+            if (x.before) li.append(el("del", "", x.before));
+            if (x.before && x.after) li.append(document.createTextNode("→"));
+            if (x.after) li.append(el("ins", "", x.after));
+            li.append(el("span", "applied", x.applied ? `· Client Success will receive ${x.after}` : "· wording only"));
+            list.append(li);
+          });
+          row.append(list);
+          if (changes.length > 12) row.append(el("p", "muted small", `…and ${changes.length - 12} more. Read the document through before you send it.`));
+        }
+        if (r.note) row.append(el("p", "small warn", r.note));
+      }
+      box.append(row);
+    });
+    return box;
+  }
+
   function documentsSection(n) {
     const e = editor.e;
     const [s, body] = section(n, "Add documents", "PDF, Word, text or images. Word files and images are converted to PDF.");
@@ -672,6 +724,8 @@
         card.append(remove); grid.append(card);
       });
       body.append(grid);
+      const uploads = e.documents.filter(d => d.source === "upload" || (d.source === "template" && d.recognized));
+      if (uploads.length && e.status !== "template") body.append(documentTypes(e, uploads));
     }
     const drop = el("div", "dropzone");
     drop.append(el("span", "upload-icon", "↑"), el("strong", "", e.documents.length ? "Add more documents" : "Drop documents here"), el("small", "", "or choose files from your computer · up to 15 MB each"));
@@ -687,7 +741,7 @@
         const data = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result).split(",")[1]); r.onerror = reject; r.readAsDataURL(f); });
         env = await api(`/api/esign/envelopes/${e.id}/documents`, {name: f.name, data});
       }
-      if (env) { await openEditor(env.id, env); ok(`Added ${files.length} document${files.length === 1 ? "" : "s"}.`); }
+      if (env) { await openEditor(env.id, env); ok(env.notice || `Added ${files.length} document${files.length === 1 ? "" : "s"}.`); }
     };
     file.addEventListener("change", () => upload([...file.files]).catch(fail));
     ["dragenter", "dragover"].forEach(type => drop.addEventListener(type, event => { event.preventDefault(); drop.classList.add("drag"); }));
@@ -738,7 +792,7 @@
         const env = await api(`/api/esign/envelopes/${e.id}/library`, {source: item.source, id: item.id});
         const library = editor.library;
         await openEditor(env.id, env); editor.library = library;
-        ok(`${item.title} added.`);
+        ok(env.notice || `${item.title} added.`);
       }, "button button-quiet button-sm"));
       if (!item.usable) row.lastChild.disabled = true;
       target.append(row);

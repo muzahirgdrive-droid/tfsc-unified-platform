@@ -607,7 +607,7 @@ window.tfscDialogs = (() => {
     const changed = $("entity").value !== name;
     picked = name;
     if (!changed) return;
-    $("entity").value = name; window.updateCompanyEntity?.(true); markDirty();
+    $("entity").value = name; window.updateCompanyEntity?.(true); markDirty(); checkOnFile();
     const after = new Set([...state.selected.values()].map(x => state.catalog.find(s => s.id === x.id)?.name || x.id));
     const removed = before.filter(n => !after.has(n));
     announce(`This agreement is now for ${name}.${removed.length ? ` Removed services it does not offer: ${removed.join(", ")}.` : ""}`);
@@ -702,6 +702,64 @@ window.tfscDialogs = (() => {
     totals.hidden = !totals.childElementCount;
   }
 
+  // A BAA the client already signed with this company stays signed and is not generated again; replacing it on purpose
+  // asks for the reason (the server refuses a second BAA without one, so nothing slips through from another screen).
+  state.onFile = null; state.replaceBaa = "";
+  async function checkOnFile() {
+    const id = state.clientId, entity = $("entity").value;
+    state.onFile = null; state.replaceBaa = ""; renderOnFile();
+    if (!id || !entity) return;
+    try {
+      const r = await api(`/api/clients/${encodeURIComponent(id)}/on-file?entity=${encodeURIComponent(entity)}`);
+      if (id !== state.clientId || entity !== $("entity").value) return;
+      state.onFile = r.signed || {};
+      if (state.onFile.baa) $("generate-baa").checked = false;
+      renderOnFile(); documentSelectionChanged();
+    } catch (_) { /* nothing shown; generating a second BAA is still refused by the server */ }
+  }
+  function signedLabel(item) {
+    const source = {portal: "through this portal", docusign: "through DocuSign", manual: "by email", jotform: "through Jotform"}[item.source] || "";
+    return `${item.date ? dateLabel(item.date) : "Date not recorded"}${source ? ` ${source}` : ""}`;
+  }
+  function renderOnFile() {
+    const box = $("generate-baa"), card = box.closest("label"), baa = state.onFile?.baa;
+    $("baa-on-file")?.remove();
+    card.classList.toggle("is-on-file", !!baa && !state.replaceBaa);
+    if (!baa) return;
+    const note = el("div", "on-file"); note.id = "baa-on-file";
+    if (!state.replaceBaa) {
+      const text = el("p"); text.append(el("strong", "", "BAA already signed. "), document.createTextNode(`${signedLabel(baa)}. It stays on file and is not generated again.`));
+      const replace = el("button", "link-button", "Replace it…"); replace.type = "button";
+      replace.addEventListener("click", () => askReplace(note));
+      note.append(text, replace);
+    } else {
+      note.append(el("p", "", `Replacing the signed BAA (${signedLabel(baa)}). Reason: ${state.replaceBaa}`));
+      const keep = el("button", "link-button", "Keep the signed BAA instead"); keep.type = "button";
+      keep.addEventListener("click", () => { state.replaceBaa = ""; box.checked = false; renderOnFile(); documentSelectionChanged(); });
+      note.append(keep);
+    }
+    card.after(note);
+  }
+  function askReplace(note) {
+    note.replaceChildren();
+    const label = el("label", "", "Why does this client need a new BAA? (kept in the activity log)"); label.htmlFor = "replace-baa-reason";
+    const reason = el("input"); reason.id = "replace-baa-reason"; reason.maxLength = 300; reason.placeholder = "For example: new owner, new legal name";
+    const go = el("button", "button button-quiet", "Replace the signed BAA"); go.type = "button";
+    const cancel = el("button", "link-button", "Cancel"); cancel.type = "button";
+    go.addEventListener("click", () => {
+      const why = reason.value.trim();
+      if (why.length < 5) { reason.setCustomValidity("Give the reason in a few words."); reason.reportValidity(); return; }
+      state.replaceBaa = why; $("generate-baa").checked = true; markDirty(); renderOnFile(); documentSelectionChanged();
+    });
+    reason.addEventListener("input", () => reason.setCustomValidity(""));
+    cancel.addEventListener("click", () => renderOnFile());
+    const row = el("div", "on-file-actions"); row.append(go, cancel);
+    note.append(label, reason, row); reason.focus();
+  }
+  $("generate-baa").addEventListener("change", () => {
+    if ($("generate-baa").checked && state.onFile?.baa && !state.replaceBaa) { $("generate-baa").checked = false; askReplace($("baa-on-file")); }
+  });
+
   function documentSelectionChanged() {
     const serviceOn = servicesWanted();
     $("services-panel").hidden = !serviceOn;
@@ -721,6 +779,7 @@ window.tfscDialogs = (() => {
     data.baa_effective_date = $("separate-baa-date").checked ? data.baa_effective_date : data.effective_date;
     data.document_types = [];
     if ($("generate-baa").checked) data.document_types.push("baa");
+    if ($("generate-baa").checked && state.replaceBaa) data.replace_signed_baa = state.replaceBaa;
     if ($("generate-services").checked) data.document_types.push("services");
     if ($("generate-nda").checked) data.document_types.push("nda");
     customTypes().forEach(t => { if ($(`generate-${t.key}`)?.checked) data.document_types.push(t.key); });
@@ -812,6 +871,7 @@ window.tfscDialogs = (() => {
     $("generation-results").hidden = true;
     renderCatalog(); renderSelected(); documentSelectionChanged();
     state.dirty = false;
+    checkOnFile();
   }
 
   function resetClient() {

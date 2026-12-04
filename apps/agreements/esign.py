@@ -36,7 +36,7 @@ import marks
 import security as sec
 import static_assets
 from entities import ENTITIES, get_entity
-from esign_db import client_contacts, documents, envelopes, events, fields, inbound, inbound_files, outbox, recipients, sign_sessions, tokens
+from esign_db import client_contacts, document_facts, documents, envelopes, events, fields, inbound, inbound_files, outbox, recipients, sign_sessions, tokens
 
 log = logging.getLogger('tfsc.esign')
 ROLES = ('signer', 'in_person', 'viewer', 'cc')
@@ -287,6 +287,39 @@ def add_document(c, envelope: dict, name: str, raw: bytes, source: str, source_d
                page_sizes=sizes, created=now(), recipient_id=recipient_id)
     c.execute(documents.insert().values(**row))
     return row
+
+
+def add_upload(c, actor: dict, envelope: dict, name: str, pdf: bytes) -> tuple[dict, str]:
+    """An uploaded PDF, recognised (agreement_reader): an agreement generated here and changed in Word is that agreement again
+    (type, client, contract, what changed). A revised copy replaces the generated one already in the envelope. Returns
+    (document, a sentence for the sender)."""
+    import agreement_reader
+    found = agreement_reader.recognise(c, actor, envelope, pdf)
+    notice = ''
+    if found['source_document_id']:
+        old = c.execute(select(documents.c.id, documents.c.name).where(documents.c.envelope_id == envelope['id'], documents.c.source_document_id == found['source_document_id'],
+                                                                     documents.c.source != 'attachment')).mappings().first()
+        if old:
+            c.execute(delete(fields).where(fields.c.document_id == old['id'], fields.c.envelope_id == envelope['id']))
+            c.execute(delete(document_facts).where(document_facts.c.document_id == old['id']))
+            c.execute(delete(documents).where(documents.c.id == old['id']))
+            notice = f"Your revised copy replaced {old['name']}. "
+    if found['client_id'] and not envelope['client_id']:
+        c.execute(update(envelopes).where(envelopes.c.id == envelope['id']).values(client_id=found['client_id']))
+        envelope = dict(envelope, client_id=found['client_id'])
+    row = add_document(c, envelope, name, pdf, 'upload', found['source_document_id'], found['agreement'])
+    agreement_reader.save(c, actor, row['id'], found)
+    title = AGREEMENT_TITLES.get(found['agreement'] or '', '')
+    if found['how'] == 'reference':
+        changed = [x for x in found['changes'] if x.get('applied')]
+        notice += f"Recognized as the {title or 'agreement'} {found['contract_id']}" + (
+            f"; {len(found['changes'])} change{'s' if len(found['changes']) != 1 else ''} from the generated agreement" if found['changes'] else ', unchanged') + (
+            f" ({', '.join(x['applied'] for x in changed)} taken from your copy)" if changed else '') + '.'
+    elif found['how'] == 'title':
+        notice += f'Recognized as a {title} from its title.'
+    else:
+        notice += 'Choose what this document is (BAA, Services Agreement, NDA or other) so the client\'s status shows it.'
+    return row, notice
 
 
 def create(c, actor: dict, payload: dict) -> dict:
@@ -1040,6 +1073,7 @@ def delete_draft(c, envelope: dict) -> None:
     if envelope['status'] not in ('draft', 'template'):
         raise HTTPException(409, 'Only drafts and templates can be deleted. Void an envelope that was sent.')
     rid = [r[0] for r in c.execute(select(recipients.c.id).where(recipients.c.envelope_id == envelope['id']))]
+    c.execute(delete(document_facts).where(document_facts.c.document_id.in_(select(documents.c.id).where(documents.c.envelope_id == envelope['id']))))
     for statement in (delete(fields).where(fields.c.envelope_id == envelope['id']), delete(tokens).where(tokens.c.recipient_id.in_(rid)),
                       delete(sign_sessions).where(sign_sessions.c.recipient_id.in_(rid)), delete(recipients).where(recipients.c.envelope_id == envelope['id']),
                       delete(documents).where(documents.c.envelope_id == envelope['id']), delete(events).where(events.c.envelope_id == envelope['id']),
@@ -1063,6 +1097,9 @@ def copy(c, actor: dict, source: dict, *, as_template: str | None = None, client
                    recipient_id=None)
         c.execute(documents.insert().values(**new))
         doc_map[d['id']] = new['id']
+        known = c.execute(select(document_facts).where(document_facts.c.document_id == d['id'])).mappings().first()
+        if known:
+            c.execute(document_facts.insert().values(**dict(known, document_id=new['id'], created=t)))
     for r in c.execute(select(recipients).where(recipients.c.envelope_id == source['id'], recipients.c.status.notin_(INACTIVE))).mappings():
         # A template keeps each recipient's role, order and fields, not the person: the next client must never be pre-filled
         # with the previous client's signer (unless the person saving it asks to keep the people, e.g. an internal approver).
@@ -1825,7 +1862,12 @@ def detail(c, actor: dict, envelope: dict) -> dict:
                                        .order_by(documents.c.position)).mappings()]
     bottom = entity['bottom'] / 20
     for d in docs:
-        d['initials_spot'] = [esign_pdf.initials_box(size, bottom if d['source'] in ('generated',) or d['agreement'] else None) for size in d['page_sizes']]
+        d['initials_spot'] = [esign_pdf.initials_box(size, bottom if d['source'] == 'generated' or d['source_document_id'] else None) for size in d['page_sizes']]
+    import agreement_reader
+    known = agreement_reader.facts_of(c, [d['id'] for d in docs if d['source'] in ('upload', 'template')])
+    for d in docs:
+        f = known.get(d['id'])
+        d['recognized'] = {'how': f['how'], 'contract_id': f['contract_id'], 'changes': f['changes'], 'note': f['note']} if f else None
     rs = [dict(r) for r in c.execute(select(recipients).where(recipients.c.envelope_id == envelope['id']).order_by(recipients.c.routing_order, recipients.c.created)).mappings()]
     people = []
     for r in rs:
@@ -2003,7 +2045,8 @@ def suggestion(raw: bytes, sha: str, generated: bool, signers: int) -> dict:
     if key not in _SUGGESTED:
         if len(_SUGGESTED) > 300:
             _SUGGESTED.clear()
-        _SUGGESTED[key] = _analysis(f'{sha}-s-{int(generated)}-{signers}', lambda: esign_pdf.suggest(raw, generated, signers))
+        # 's2': release 5.5 also avoids drawn letterhead artwork; layouts worked out by earlier releases are not reused
+        _SUGGESTED[key] = _analysis(f'{sha}-s2-{int(generated)}-{signers}', lambda: esign_pdf.suggest(raw, generated, signers))
     return _SUGGESTED[key]
 
 
@@ -2125,10 +2168,10 @@ def install(app) -> None:  # noqa: C901  (route table)
         with db.engine.connect() as c:
             a = actor_of(request, c)
             get_envelope(c, a, envelope_id)
-            docs = c.execute(select(documents.c.id, documents.c.sha256, documents.c.source, documents.c.agreement, documents.c.pdf)
+            docs = c.execute(select(documents.c.id, documents.c.sha256, documents.c.source, documents.c.agreement, documents.c.source_document_id, documents.c.pdf)
                              .where(documents.c.envelope_id == envelope_id, documents.c.source != 'attachment')).mappings().all()
         signers = max(1, min(int(signers), 10))
-        return {'documents': {d['id']: suggestion(bytes(d['pdf']), d['sha256'], d['source'] == 'generated' or bool(d['agreement']), signers) for d in docs}}
+        return {'documents': {d['id']: suggestion(bytes(d['pdf']), d['sha256'], d['source'] == 'generated' or bool(d['source_document_id']), signers) for d in docs}}
 
     @app.get('/api/esign/envelopes/{envelope_id}/library')
     def api_library(envelope_id: str, request: Request):
@@ -2152,11 +2195,15 @@ def install(app) -> None:  # noqa: C901  (route table)
             if source_id and c.execute(select(documents.c.id).where(documents.c.envelope_id == envelope_id, documents.c.source_document_id == source_id)).first():
                 raise HTTPException(409, 'This agreement is already in the envelope.')
             was_auto = subject_is_auto(c, envelope)
-            add_document(c, envelope, name, raw, kind, source_id, agreement)
+            notice = ''
+            if kind == 'upload':
+                _, notice = add_upload(c, a, envelope, name, raw)
+            else:
+                add_document(c, envelope, name, raw, kind, source_id, agreement)
             values = {'updated': now(), 'version': envelope['version'] + 1} | follow_documents(c, envelope, was_auto)
             c.execute(update(envelopes).where(envelopes.c.id == envelope_id).values(**values))
             db.log(c, a, 'esign.document_added', envelope['client_id'], {'envelope': envelope['ref'], 'document': name})
-            return detail(c, a, get_envelope(c, a, envelope_id))
+            return detail(c, a, get_envelope(c, a, envelope_id)) | {'notice': notice}
 
     @app.post('/api/esign/envelopes/{envelope_id}/links')
     def api_links(envelope_id: str, request: Request, payload: dict = Body(...)):
@@ -2206,8 +2253,30 @@ def install(app) -> None:  # noqa: C901  (route table)
             if envelope['status'] not in ('draft', 'template'):
                 raise HTTPException(409, 'Documents can be added only to a draft.')
             was_auto = subject_is_auto(c, envelope)
-            add_document(c, envelope, name, pdf, 'upload')
+            _, notice = add_upload(c, a, envelope, name, pdf)
             c.execute(update(envelopes).where(envelopes.c.id == envelope_id).values(updated=now(), version=envelope['version'] + 1, **follow_documents(c, envelope, was_auto)))
+            return detail(c, a, get_envelope(c, a, envelope_id)) | {'notice': notice}
+
+    @app.post('/api/esign/envelopes/{envelope_id}/documents/{document_id}/agreement')
+    def api_document_agreement(envelope_id: str, document_id: str, request: Request, payload: dict = Body(...)):
+        """What an uploaded document is (BAA, Services Agreement, NDA, other): counted for the client from then on."""
+        choice = str(payload.get('agreement') or '')
+        if choice not in ('baa', 'services', 'nda', 'other'):
+            raise HTTPException(400, 'Choose BAA, Services Agreement, NDA or Other.')
+        with write_tx() as c:
+            a = actor_of(request, c)
+            get_envelope(c, a, envelope_id)
+            envelope = lock(c, envelope_id)
+            if envelope['status'] not in ('draft', 'template'):
+                raise HTTPException(409, 'The type can be changed only before sending.')
+            doc = c.execute(select(documents.c.id, documents.c.source, documents.c.name).where(documents.c.id == document_id, documents.c.envelope_id == envelope_id)).mappings().first()
+            if not doc or doc['source'] not in ('upload', 'template'):
+                raise HTTPException(404, 'Document not found.')
+            c.execute(update(documents).where(documents.c.id == document_id).values(agreement=None if choice == 'other' else choice))
+            if not c.execute(select(document_facts.c.document_id).where(document_facts.c.document_id == document_id)).first():
+                c.execute(document_facts.insert().values(document_id=document_id, contract_id=None, how='chosen', changes=[], values={}, note='', created=now(), created_by=a['id']))
+            c.execute(update(envelopes).where(envelopes.c.id == envelope_id).values(updated=now(), version=envelope['version'] + 1))
+            db.log(c, a, 'esign.document_type', envelope['client_id'], {'envelope': envelope['ref'], 'document': doc['name'], 'agreement': choice})
             return detail(c, a, get_envelope(c, a, envelope_id))
 
     @app.post('/api/esign/envelopes/{envelope_id}/documents/{document_id}/remove')
@@ -2222,6 +2291,7 @@ def install(app) -> None:  # noqa: C901  (route table)
             c.execute(delete(fields).where(fields.c.document_id == document_id, fields.c.envelope_id == envelope_id))
             if c.execute(delete(documents).where(documents.c.id == document_id, documents.c.envelope_id == envelope_id)).rowcount != 1:
                 raise HTTPException(404, 'Document not found.')
+            c.execute(delete(document_facts).where(document_facts.c.document_id == document_id))
             for i, d in enumerate(c.execute(select(documents.c.id).where(documents.c.envelope_id == envelope_id).order_by(documents.c.position)).all()):
                 c.execute(update(documents).where(documents.c.id == d[0]).values(position=i))
             c.execute(update(envelopes).where(envelopes.c.id == envelope_id).values(updated=now(), version=envelope['version'] + 1, **follow_documents(c, envelope, was_auto)))
