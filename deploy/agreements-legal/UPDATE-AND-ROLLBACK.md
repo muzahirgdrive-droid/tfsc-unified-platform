@@ -1,17 +1,29 @@
-# TFSC Agreements 5.4.0 (package 5.4.0-legal.2) on legal.24-7consultancy.cloud: update and rollback
+# TFSC Agreements 5.6.0 (package 5.6.0-legal.1) on legal.24-7consultancy.cloud: update and rollback
 
 For **this server only**: project `tfsc-agreements-legal`, web `legal-agreements`, worker `agreements-worker`, database
 `tfsc` (superuser `crm`), Caddy managed separately on `alphabridge_edge`, no published host port. Do not use `upstream/`.
 
 The update changes only `legal-agreements` and `agreements-worker` (and creates the network `tfsc-link` if it is
-missing). It never touches PostgreSQL, backup, ClamAV, Caddy, the firewall, any volume, the production `.env`, the
-rollback image or its tags, or old backups. No `down`, no prune, no database downgrade.
+missing). It never touches PostgreSQL, backup, ClamAV, Caddy, the firewall, any volume, the production `.env`, existing
+image tags, or old backups. No `down`, no prune, no database downgrade. Your users, clients, agreements, envelopes,
+signatures and files stay exactly as they are: the database changes only gain new tables and one new empty column.
 
 The new containers get **exactly** the environment the running ones have. The script copies every variable from the running web and worker
 containers, plus the number of web processes, container names, limits, networks, aliases and mounts, into
 `deploy/agreements-legal/state/compose.runtime.yaml`. That file is written on the server only (mode 600), is never
 printed and is never part of a package. `DB_POOL_SIZE=5` and every other production value are therefore kept. Variables
-production does not set stay unset. Nothing needs to be edited by hand.
+production does not set stay unset. **Nothing needs to be edited by hand**, whichever version runs today:
+
+| Runs today | Database revision | What the update does |
+|---|---|---|
+| 5.3 (`tfsc-agreements:20261117-32267ca`) | `0014_integration_feed` | applies 0015, 0016, 0017 |
+| 5.4 (package 5.4.0-legal.2 installed) | `0015_reminders` | applies 0016, 0017 |
+| 5.5 | `0016_document_facts` | applies 0017 |
+
+Rollback target: the update tags the image that runs at that moment as
+`tfsc-agreements:rollback-<date>-<first 12 characters of its ID>` (a tag is added; nothing is removed or retagged) and
+records it in `deploy/agreements-legal/state/rollback-image`. Both the automatic step back and `agreements.sh rollback`
+return to exactly that image. If that image is already `tfsc-agreements:rollback-20261125` (5.3), nothing is tagged.
 
 ## A. Before the update (read-only, about 10 minutes)
 
@@ -21,10 +33,11 @@ production does not set stay unset. Nothing needs to be edited by hand.
    ```
    sudo mkdir -p /opt/tfsc-agreements-legal-releases
    cd /opt/tfsc-agreements-legal-releases
-   sudo unzip /root/TFSC-Agreements-Legal-5.4.0-legal.2-<date>-<commit>.zip
-   cd TFSC-Agreements-Legal-5.4.0-legal.2-<date>-<commit>
-   cat VERSION                                   # build 5.4.0-legal.2, and the commit
+   sudo unzip /root/TFSC-Agreements-Legal-5.6.0-legal.1-<date>-<commit>.zip
+   cd TFSC-Agreements-Legal-5.6.0-legal.1-<date>-<commit>
+   cat VERSION                                   # build 5.6.0-legal.1, and the commit
    ```
+   An earlier release folder (for example 5.4.0-legal.2) can stay where it is; it is not used.
 3. Check the package on the server:
    ```
    sudo deploy/agreements-legal/validate-release.sh
@@ -36,18 +49,18 @@ production does not set stay unset. Nothing needs to be edited by hand.
    ```
    It must end with `PREFLIGHT PASSED`. It shows:
    - Docker Compose (`5.6.0` on this server);
-   - the five services running, the images, and that `tfsc-agreements:rollback-20261125` is `sha256:09eedd0d…` and
-     exactly what runs now;
+   - the five services running and their images; which image a rollback will return to (the one running now);
    - the 7 volumes and the networks;
-   - PostgreSQL answering on database `tfsc` as `crm`, with the production settings, at revision `0014_integration_feed`;
+   - PostgreSQL answering on database `tfsc` as `crm`, with the production settings, at revision `0014_integration_feed`
+     or `0015_reminders` (both are fine);
    - that the backup container can make and check the encrypted copy, and that there is room for it and for the image;
    - the web version, asked **inside** its container;
    - the names (never the values) of the variables kept for web and worker;
-   - the comparison: environment identical, same volumes, networks and aliases kept (`tfsc-link` joined: warning),
-     **no published host port** (unchanged), same container names, memory limits and web processes, `DB_POOL_SIZE = 5`
-     for web and worker, and the maximum database connections (unchanged);
-   - OCS, read only: whether the OCS API is on `tfsc-link`. Today it is not: a warning (section D);
-   - reachability now: Caddy's network → `tfsc-agreements-legal:8000` must answer `200`.
+   - the comparison: environment identical, same volumes, networks and aliases kept, **no published host port**
+     (unchanged), same container names, memory limits and web processes, `DB_POOL_SIZE = 5` for web and worker;
+   - OCS, read only: whether the OCS API is on `tfsc-link`;
+   - reachability now: Caddy's network → `tfsc-agreements-legal:8000` must answer `200`, and the OCS feed on
+     `tfsc-link` if it is already connected.
 
    If it says FAILED, nothing was changed: send the output to support. Do not edit the scripts.
 
@@ -58,63 +71,78 @@ sudo ./agreements.sh update
 ```
 Answer `y`. In order:
 1. repeats the preflight; stops on any failure;
-2. writes `state/compose.runtime.yaml` from the running web and worker (mode 600);
-3. creates `tfsc-link` only if it does not exist;
-4. encrypted copy of database `tfsc` in the running **backup** container: `/backups/pre-update-<UTC>.dump.enc`
+2. tags the image running now as the rollback target (see above) and records it in `state/rollback-image`;
+3. writes `state/compose.runtime.yaml` from the running web and worker (mode 600);
+4. creates `tfsc-link` only if it does not exist;
+5. encrypted copy of database `tfsc` in the running **backup** container: `/backups/pre-update-<UTC>.dump.enc`
    (pg_dump custom format → AES-256-CBC, PBKDF2, the backup passphrase). Verified by decrypting the whole copy into
    `pg_restore` (every block read, output discarded) and checking the table list for `alembic_version`, `users`,
    `clients`, `esign_envelopes`, `esign_recipients`, `esign_events`, `documents`. No readable copy is written. If this
    fails, nothing has changed;
-5. builds **only** `tfsc-agreements:<date>-<commit>` (PostgreSQL is not built or pulled);
-6. applies migration `0015_reminders` (one transaction) from the new image, in a one-off container with the web
-   service's settings, while the current version keeps serving. If it fails, PostgreSQL undoes it and nothing is switched;
-7. `docker compose up -d --no-deps --no-build legal-agreements agreements-worker`. No other service is touched;
-8. checks, without any host port:
-   - the web container is healthy **and** reports version 5.4.0 when asked inside the container;
+6. builds **only** `tfsc-agreements:<date>-<commit>` (PostgreSQL is not built or pulled);
+7. applies the missing migrations up to `0017_team_corrections` (one transaction) from the new image, in a one-off
+   container with the web service's settings, while the current version keeps serving. If it fails, PostgreSQL undoes
+   it and nothing is switched;
+8. `docker compose up -d --no-deps --no-build legal-agreements agreements-worker`. No other service is touched;
+9. checks, without any host port:
+   - the web container is healthy **and** reports version 5.6.0 when asked inside the container;
    - Caddy's network reaches `tfsc-agreements-legal:8000`;
-   - the feed is still reachable on `tfsc-link` if it was before;
+   - the OCS feed is still reachable on `tfsc-link` if it was before;
    - the worker's email and reminder heartbeats are newer than its start;
-9. if any check fails (a start-up error is recognised after about 1 minute; otherwise up to 5 minutes for web and 7 for
-   the worker): switches web and worker back to `tfsc-agreements:rollback-20261125` automatically, with the same
-   settings, and checks it the same way. The database stays at 0015, which 5.3 runs on. A log of the failed start goes
-   to `state/`;
-10. confirms PostgreSQL, backup and ClamAV are the same containers, never restarted.
+10. if any check fails (a start-up error is recognised after about 1 minute; otherwise up to 5 minutes for web and 7 for
+    the worker): switches web and worker back to the rollback target automatically, with the same settings, and checks
+    it the same way. The database keeps the new tables, which the previous version ignores. A log of the failed start
+    goes to `state/`;
+11. confirms PostgreSQL, backup and ClamAV are the same containers, never restarted.
 
 Everything is logged in `deploy/agreements-legal/state/update-<UTC>.log` (no secret values).
 
 ## C. After the update
 
 ```
-sudo ./agreements.sh status        # versions (asked inside the container), Caddy path, revision 0015_reminders, copies
+sudo ./agreements.sh status        # version 5.6.0, Caddy path, revision 0017_team_corrections, copies
 ```
-Sign in at https://legal.24-7consultancy.cloud. An envelope out for signature shows the **Reminders** card; Admin ›
-Reminders lists Standard, Gentle, Firm and Off. Keep `tfsc-agreements:rollback-20261125` and the new image (no prune).
+Sign in at https://legal.24-7consultancy.cloud as Super Admin. What to look at:
+- **Users**: each user has a **Team access to agreements** switch (off for every existing user until you switch it on:
+  they keep seeing only their own work, as today). With it on they see every client, agreement and envelope, plus the
+  rights you tick: Create agreements for any client; Send and follow up on any envelope; Read and answer client replies;
+  Correct, resend or void anyone's envelope. The same switch is in Create user and Edit user, and **Team access for
+  everyone** applies it to all Admins and Users at once.
+- **Inbox**: client email replies, with Answer and Mark handled.
+- **An envelope out for signature → Correct**: Edit the agreement (details and clause wording, with a red-line of every
+  change), Replace, remove or add documents, Recipients and fields, Names, emails and access codes. Sending a
+  correction voids the old signing links and asks for a new signature; the earlier version and every removed document
+  are kept and can be downloaded.
+- **Admin › Clause library**: your company wording for the standard clauses, with history, lock and "put back standard".
 
-## D. The separate OCS change (OCS stack; not part of this update)
+Keep the rollback image and the new image (no prune).
 
-Follow `OCS-TFSC-LINK.md`: in the OCS compose file, put the OCS API service on `tfsc-link`, keeping every network it has
-now, then `docker compose up -d --no-deps <ocs-api-service>` in the OCS folder. That recreates the OCS API container only
-(a few seconds). Do it after section B, because the update creates `tfsc-link` and puts Legal on it. Check: the OCS API
-gets `401` from `http://tfsc-agreements-legal:8000/api/integration/v1/meta` without a token; `sudo ./agreements.sh
-preflight` in the Legal folder shows the OCS container "on tfsc-link".
+## D. OCS (Onboarding and Client Success)
+
+Nothing changes for OCS. The integration feed, its address, its token and the shape of what it returns are the same as
+in 5.4. If OCS is already on `tfsc-link`, the update checks that it still reaches the feed before and after the switch.
+If it is not yet, the separate change in `OCS-TFSC-LINK.md` still applies (it belongs to the OCS stack, not to this
+update).
 
 ## E. Rollback
 
 ```
-cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.4.0-legal.2-<date>-<commit>
+cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.1-<date>-<commit>
 sudo ./agreements.sh rollback
 ```
-- It checks that `tfsc-agreements:rollback-20261125` exists and is `sha256:09eedd0d…`.
+- It returns to the image recorded in `state/rollback-image` (the one that ran before the update) and checks it still
+  has the recorded image ID.
 - It takes the settings from the running containers (or from `state/compose.runtime.yaml` if they are not running).
-- It switches **only** `legal-agreements` and `agreements-worker`, and checks them as in B.8.
+- It switches **only** `legal-agreements` and `agreements-worker`, and checks them as in B.9.
 - It runs no migration and no downgrade. It does not touch PostgreSQL, backup, ClamAV, Caddy, volumes, files, contracts
-  or signatures. The 5.4 image is kept.
-- 5.3 runs on the 0015 database. Its log says "Database revision 0015_reminders is newer than this release; starting
-  without migrating".
-- Data written while 5.4 ran stays (5.3 ignores the new tables and columns).
+  or signatures. The 5.6 image is kept.
+- The previous version runs on the 0017 database. Its log says "Database revision 0017_team_corrections is newer than
+  this release; starting without migrating".
+- Data written while 5.6 ran stays. The previous version ignores the new tables (team access settings, reply status,
+  clause wording, kept copies of corrected agreements). Corrections already sent stay sent.
 
 To go forward again later: `sudo ./agreements.sh update` from the same folder (the copy and build are repeated; the
-migration is already done).
+migration is already done; the rollback target stays the same).
 
 ## F. Restoring the pre-update copy (last resort; the owner decides)
 
@@ -129,7 +157,8 @@ docker stop $W $K
 docker exec $B ls -l /backups/                     # choose pre-update-YYYYMMDDTHHMMSSZ.dump.enc
 docker exec $B sh -c 'set -o pipefail; openssl enc -d -aes-256-cbc -pbkdf2 -pass env:PGBACKREST_REPO1_CIPHER_PASS -in /backups/pre-update-YYYYMMDDTHHMMSSZ.dump.enc | pg_restore -h /var/run/postgresql -U crm -d tfsc --clean --if-exists'
 ```
-then `sudo ./agreements.sh rollback` (the copy is at revision 0014, the 5.3 schema). Never run an Alembic downgrade.
+then `sudo ./agreements.sh rollback` (the copy is at the revision the previous version had). Never run an Alembic
+downgrade.
 
 ## G. If something does not start
 

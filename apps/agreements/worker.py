@@ -68,6 +68,10 @@ def process(job):
             db.log(c,actor,'contract.generation_started',job['client_id'],{'job_id':job['id']})
             entmod.invalidate()   # company details edited a moment ago apply to this agreement (other processes cache them briefly)
             company=companies.profile(c,payload['entity'])
+            import wording
+            library=wording.snapshot(c,payload)   # the company's clause library at this moment, kept in the agreement
+            if library['wording']:payload=dict(payload,**library)
+            else:payload={k:v for k,v in payload.items() if k not in ('wording','wording_library')}
         root=Path(payload['output_root']).resolve()
         if not db.LOCAL and not root.is_relative_to(db.OUTPUT):raise ValueError('Output destination is outside managed storage.')
         folder=root/legacy.folder_slug(payload['client_name'])/get_entity(payload['entity'])['key']/actor['id'][:8]
@@ -153,7 +157,7 @@ def child(lane):
     """One lane in its own process. SIGTERM (a stop, a restart, an update) lets the task in hand finish, then the process ends."""
     signal.signal(signal.SIGTERM,lambda *_:stopping.set());signal.signal(signal.SIGINT,lambda *_:stopping.set())
     import telemetry
-    telemetry.configure('tfsc-agreements-worker','5.4.0',not db.LOCAL,engine=db.engine)
+    telemetry.configure('tfsc-agreements-worker','5.6.0',not db.LOCAL,engine=db.engine)
     logging.getLogger('tfsc.worker').info('worker lane %s started (pid %s)',lane,os.getpid())
     if lane=='generate':generation_loop()
     else:
@@ -190,7 +194,7 @@ if __name__=='__main__':
     import telemetry
     logging.basicConfig(level=logging.INFO) if not logging.getLogger().handlers else None
     if db.LOCAL or db.engine.dialect.name!='postgresql' or os.getenv('TFSC_WORKER_PROCESSES','1')=='0':
-        telemetry.configure('tfsc-agreements-worker','5.4.0',not db.LOCAL,engine=db.engine)
+        telemetry.configure('tfsc-agreements-worker','5.6.0',not db.LOCAL,engine=db.engine)
         signal.signal(signal.SIGTERM,lambda *_:stopping.set())
         run()
     else:supervise()

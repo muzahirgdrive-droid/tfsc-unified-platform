@@ -1172,3 +1172,79 @@ dialog.portal-dialog .dialog-form>.dialog-footer{flex:none;position:relative;box
 .team-cell{display:flex;flex-direction:column;gap:3px;align-items:flex-start}
 .team-cell small{color:var(--ink-3);font-size:11px}
 .page-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+/* 5.6: Inbox (client replies) */
+.inbox-toolbar{flex-wrap:wrap}
+.inbox-toolbar input[type=search]{max-width:340px}
+.inbox-list{display:grid;gap:14px}
+.inbox-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;box-shadow:var(--shadow-sm)}
+.inbox-card.is-handled{background:var(--surface-2)}
+.inbox-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start}
+.inbox-who{display:flex;gap:10px;align-items:center;min-width:0}
+.inbox-who strong{display:block;font-size:14px;color:var(--ink)}
+.inbox-who small{display:block;font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
+.inbox-meta{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+.inbox-meta small{font-size:12px;color:var(--ink-3)}
+.inbox-subject{margin:12px 0 4px;font-weight:600;color:var(--ink);font-size:14px}
+.inbox-envelope{margin:0 0 10px;font-size:12.5px;color:var(--ink-2)}
+.inbox-envelope small{display:block;color:var(--ink-3);margin-top:2px}
+.inbox-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.6;color:var(--ink);background:var(--surface-2);border-left:3px solid var(--primary-line);padding:10px 14px;border-radius:0 var(--radius-sm) var(--radius-sm) 0;max-height:320px;overflow:auto}
+.inbox-thread{list-style:none;margin:12px 0 0;padding:0 0 0 14px;border-left:2px solid var(--success-soft)}
+.inbox-thread li{margin:0 0 10px}.inbox-thread strong{font-size:12px;color:var(--success)}
+.inbox-thread p{margin:4px 0 0;white-space:pre-wrap;font-size:13px;color:var(--ink-2)}
+.inbox-handled{font-size:12px;color:var(--ink-3);margin:10px 0 0}
+.inbox-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.inbox-composer{margin-top:12px}
+.inbox-composer textarea{width:100%;min-height:110px}
+.inbox-composer-actions{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.inbox-composer-actions .grow{flex:1}
+@media(max-width:640px){.inbox-head{flex-direction:column}.inbox-meta{align-items:flex-start}}
+
+/* 5.6: Correct the agreement, Clause library, removed documents, reply state */
+.correct-layout{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start;margin-top:16px}
+.correct-main{display:grid;gap:18px;min-width:0}
+.correct-side{position:sticky;top:84px;display:grid;gap:16px}
+.correct-section h2{font-size:17px;margin:0 0 4px}
+.correct-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;margin-top:12px}
+.correct-grid .wide{grid-column:1/-1}
+.correct-grid textarea{width:100%}
+.correct-changes{margin:4px 0 16px;padding-left:18px;font-size:13px;color:var(--ink-2)}
+.correct-changes li{margin:0 0 4px}
+.correct-send .button-primary{width:100%;justify-content:center}
+.clause-search input{width:100%;max-width:420px}
+.clause-toolbar{flex-wrap:wrap}
+.clause-toolbar input[type=search]{max-width:300px}
+.clause-count{margin:6px 0 12px}
+.clause-list{display:grid;gap:8px;margin-top:12px}
+.clause-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm)}
+.clause-card[open]{border-color:var(--primary-line);box-shadow:var(--shadow-sm)}
+.clause-card.is-edited{border-left:3px solid var(--primary)}
+.clause-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 14px;cursor:pointer;list-style:none}
+.clause-head::-webkit-details-marker{display:none}
+.clause-title{font-weight:600;color:var(--ink);font-size:13.5px}
+.clause-title.level-2{padding-left:14px}.clause-title.level-3{padding-left:28px;font-weight:500}
+.clause-flags{display:flex;gap:6px;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.clause-body{padding:0 14px 14px;display:grid;gap:10px}
+.clause-body textarea{width:100%;font-size:13.5px;line-height:1.55}
+.clause-text{white-space:pre-wrap;font-size:13px;line-height:1.55;color:var(--ink-2);background:var(--surface-2);padding:10px 12px;border-radius:var(--radius-sm);max-height:280px;overflow:auto}
+.clause-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.clause-actions .grow{flex:1}
+.clause-diff{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px 12px}
+.redline{white-space:pre-wrap;font-size:13px;line-height:1.6;color:var(--ink-2)}
+.redline ins{background:var(--success-soft);color:var(--success);text-decoration:none;border-bottom:1px solid var(--success)}
+.redline del{background:var(--danger-soft);color:var(--danger)}
+.token-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.token-chip{border:1px solid var(--primary-line);background:var(--primary-soft);color:var(--primary-2);border-radius:999px;padding:2px 10px;font-size:12px;cursor:pointer}
+.token-chip:hover{background:#dde7ff}
+.clause-history{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.clause-history li{display:grid;gap:4px;border-left:2px solid var(--line-2);padding-left:12px}
+.doc-fix-list{display:grid;gap:8px;margin:12px 0 16px}
+.doc-fix{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:8px 12px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-sm)}
+.doc-fix input[type=file]{grid-column:1/-1}
+.removed-docs{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+.removed-docs summary{cursor:pointer;font-size:13px;color:var(--ink-2);font-weight:500}
+.removed-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+.removed-list li{display:grid;gap:2px;font-size:13px}
+.removed-list small{color:var(--ink-3)}
+.reply-state{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0 0;font-size:12.5px}
+@media(max-width:1000px){.correct-layout{grid-template-columns:1fr}.correct-side{position:static}.correct-grid{grid-template-columns:1fr}}
+.redline-gap{color:var(--ink-4);font-weight:600}

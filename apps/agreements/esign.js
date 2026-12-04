@@ -386,20 +386,30 @@
     if (e.status === "completed") {
       right.append(link(`/api/esign/envelopes/${e.id}/combined`, "Download", "button button-primary"), link(`/api/esign/envelopes/${e.id}/certificate`, "Certificate", "button button-quiet"));
     }
-    if (e.status === "sent") {
+    const can = e.can || {send: true, correct: true, replies: true};
+    if (e.status === "sent" && can.send) {
       right.append(button("Resend", async () => { await api(`/api/esign/envelopes/${e.id}/resend`, {}); ok("The signing request was sent again to everyone who has not finished."); await showEnvelope(e.id); }));
-      right.append(button("Correct", () => openEditor(e.id, e, true), "button button-quiet"));
+    }
+    if (e.status === "sent" && can.correct) {
+      // Correct, like DocuSign's, plus editing the agreement itself (wording.js): every path keeps what was there before.
+      const fix = el("button", "button button-quiet"); fix.type = "button"; fix.append(document.createTextNode("Correct"), el("span", "chevron"));
+      const W = window.tfscWording;
+      right.append(menu(fix, [
+        W && e.wording?.length && ["Edit the agreement", () => W.correct(e), "Change dates, names, terms or any clause; the client signs the corrected copy"],
+        W && ["Replace, remove or add documents", () => W.documents(e), "The earlier files are kept; everyone signs again"],
+        ["Recipients and fields", () => openEditor(e.id, e, true), "Add, remove or change who signs and where"],
+        ["Names, emails and access codes", () => correct(e), "Fix a typo; signatures already given stay"],
+      ]));
     }
     const more = el("button", "button button-quiet"); more.type = "button"; more.append(document.createTextNode("More"), el("span", "chevron"));
     right.append(menu(more, [
-      e.status === "sent" && ["Correct names, emails and access codes", () => correct(e)],
       ["Copy into a new envelope", async () => { const copy = await api(`/api/esign/envelopes/${e.id}/copy`, {}); ok("Copied. Check the recipients, then send."); await openEditor(copy.id, copy); }],
       ["Save as template", () => saveTemplate(e)],
       e.status === "completed" && (e.settings.links_off ? ["Turn recipient links back on", () => links(e, true), "The emailed links open the completed documents again"]
         : ["Turn off recipient links", () => links(e, false), "Links in emails stop opening the documents"]),
       e.test ? ["Mark as real client", async () => { await markTest([e.id], false); await showEnvelope(e.id); }, "Counts in Home, Insights and reports again"]
         : ["Mark as test", async () => { await markTest([e.id], true); await showEnvelope(e.id); }, "A practice run: left out of Home, Insights and reports"],
-      e.status === "sent" && ["Void envelope", () => voidEnvelope(e), "Cancel it; recipients are told"],
+      e.status === "sent" && can.correct && ["Void envelope", () => voidEnvelope(e), "Cancel it; recipients are told"],
     ]));
     head.append(left, right);
     view.append(head);
@@ -463,7 +473,9 @@
         const details = [h.actor, h.ip && `IP ${h.ip}`, h.detail?.to && `to ${h.detail.to}`, h.detail?.reason && `reason: ${h.detail.reason}`, h.detail?.document,
           h.detail?.added?.length && `added ${h.detail.added.join(", ")}`, h.detail?.removed?.length && `removed ${h.detail.removed.join(", ")}`,
           h.kind === "removed" && h.detail?.name && `${h.detail.name}${h.detail.email ? ` (${h.detail.email})` : ""}`, h.detail?.name && h.kind === "attachment" && h.detail.name,
-          h.detail?.from && `from ${h.detail.from}`, h.detail?.attachments?.length && `attachments: ${h.detail.attachments.join(", ")}`].filter(Boolean);
+          h.detail?.from && `from ${h.detail.from}`, h.detail?.attachments?.length && `attachments: ${h.detail.attachments.join(", ")}`,
+          h.detail?.details?.length && `changed: ${h.detail.details.join(", ")}`, h.detail?.clauses?.length && `clauses: ${h.detail.clauses.join(", ")}`,
+          h.kind === "documents_corrected" && h.detail?.changes?.length && h.detail.changes.map(x => x.op === "replace" ? `replaced ${x.name} with ${x.with}` : `${x.op === "add" ? "added" : "removed"} ${x.name}`).join(", ")].filter(Boolean);
         what.append(el("small", "", details.join(" · ")));
         li.append(what); listEl.append(li);
       });
@@ -488,6 +500,14 @@
       e.replies.forEach(m => {
         const card = el("article", "reply-card");
         card.append(el("strong", "", m.kind === "bounce" ? `Undeliverable notice · ${when(m.received)}` : `${m.from_addr} · ${when(m.received)}`), el("small", "muted", ` ${m.subject}`), el("p", "", m.snippet || "(no text)"));
+        if (m.kind === "reply") {
+          const state = el("p", "reply-state");
+          const handled = m.state?.handled_at;
+          state.append(chip(handled ? "completed" : "expired", handled ? `Handled${m.state.handled_by ? ` by ${m.state.handled_by}` : ""}` : "Open"));
+          (m.state?.answers || []).forEach(x => state.append(el("small", "", ` Answered by ${x.by_name}, ${when(x.at)}`)));
+          if (can.replies) { const go = el("a", "", "Answer in Inbox"); go.href = "#/inbox/all"; state.append(go); }
+          card.append(state);
+        }
         if (m.files.length) { const files = el("div", "file-links"); m.files.forEach(f => files.append(link(`/api/esign/attachments/${f.id}`, `${f.name} (${Math.ceil(f.size / 1024)} KB${f.scan === "clean" ? ", virus-scanned" : ", not scanned"})`, ""))); card.append(files); }
         wrap.append(card);
       });
@@ -512,6 +532,19 @@
       card.append(links); cards.append(card);
     });
     docs.append(cards);
+    if (e.removed_documents?.length) {
+      // documents taken out by a correction: kept, never thrown away
+      const gone = el("details", "removed-docs");
+      gone.append(el("summary", "", `Earlier versions and removed documents (${e.removed_documents.length})`));
+      const list = el("ul", "removed-list");
+      const why = {revised: "Replaced by the corrected agreement", replaced: "Replaced by another file", removed: "Removed"};
+      e.removed_documents.forEach(d => {
+        const li = el("li");
+        li.append(el("strong", "", d.name), el("small", "", `${why[d.reason] || d.reason} · ${d.by || "a colleague"} · ${when(d.removed_at)}`), link(`/api/esign/removed-documents/${d.id}/file`, "Download kept copy", ""));
+        list.append(li);
+      });
+      gone.append(list); docs.append(gone);
+    }
     if (e.status === "completed") { const all = el("div", "file-links"); all.style.marginTop = "12px"; all.append(link(`/api/esign/envelopes/${e.id}/combined`, "All completed documents + certificate", ""), link(`/api/esign/envelopes/${e.id}/certificate`, "Certificate of Completion", "")); docs.append(all); }
     const details = el("section", "card"); const detailsHead = el("div", "card-head"); detailsHead.append(el("h2", "", "Details")); details.append(detailsHead);
     const facts = el("ul", "summary-list");

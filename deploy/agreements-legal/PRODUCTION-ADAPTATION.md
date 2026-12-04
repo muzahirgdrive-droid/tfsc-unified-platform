@@ -14,7 +14,7 @@ change. The machine-readable form of the same facts is `prod.conf`; `validate-re
 | Web service | `legal-agreements` | `agreements` |
 | Worker | `agreements-worker` | same |
 | Database / backup / scanner services | `postgres`, `backup`, `clamav` | same names |
-| Database | `tfsc` (revision `0014_integration_feed` before 5.4); superuser `crm`; every check uses `$DB_NAME`/`$DB_SUPERUSER` | maintenance database `crm` |
+| Database | `tfsc` (revision `0014_integration_feed` on 5.3, `0015_reminders` on 5.4; 5.6 brings it to `0017_team_corrections`); superuser `crm`; every check uses `$DB_NAME`/`$DB_SUPERUSER` | maintenance database `crm` |
 | Proxy | the server's own Caddy, managed separately, reaching `tfsc-agreements-legal:8000` on network `alphabridge_edge` | a bundled Caddy (`edge`) on ports 80/443 |
 | OCS feed network | `tfsc-link` (external; created if missing; private); Legal's alias there `tfsc-agreements-legal`; OCS reads `http://tfsc-agreements-legal:8000/api/integration/v1` and its API must be on `tfsc-link` (a separate OCS change, OCS-TFSC-LINK.md) | same network, web reached as `agreements` |
 | Volumes | external, exact names `tfsc-agreements-legal_{postgres-data,backups,pg-socket,restore-scratch,clamav-db,agreements-data,contracts}` | created by Compose |
@@ -28,8 +28,11 @@ change. The machine-readable form of the same facts is `prod.conf`; `validate-re
 | Docker Compose | v5.6.0 (the package was tested with exactly this version) | any v2+ |
 
 **On this server `tfsc-agreements:4` and `tfsc-agreements:rollback` may point at other images.** Production never uses
-them. The verified rollback image for the 5.3 → 5.4 update is `tfsc-agreements:rollback-20261125`
-(`sha256:09eedd0d477a5e6245601cc5596d793d6a61654e4b062dc03a6fb2b208749c8b`, the image of `tfsc-agreements:20261117-32267ca`).
+them. `tfsc-agreements:rollback-20261125` (`sha256:09eedd0d477a5e6245601cc5596d793d6a61654e4b062dc03a6fb2b208749c8b`,
+the image of `tfsc-agreements:20261117-32267ca`, release 5.3) is the starting point in `prod.conf`. From package
+5.6.0-legal.1 on, every update tags the image running at that moment as `tfsc-agreements:rollback-<date>-<12 characters
+of its ID>` and records it in `state/rollback-image`; rollback returns to exactly that image (checked by ID). A tag is
+only added, never moved or removed, and never one of the protected tags.
 
 ## 2. What may never happen (on update, rollback or any other command)
 
@@ -88,16 +91,16 @@ built with `tools/make_agreements_legal_bundle.sh` from the repository branch, w
 3. For each upstream change it reports: add the new variable/volume/mount to `deploy/agreements-legal/compose.yaml`
    (production values, not upstream sizing), review new migrations into `MIGRATION-REVIEW.md` and add them to
    `KNOWN_MIGRATIONS`, port any new upstream script behaviour into the production script without whole-stack commands.
-4. Update `prod.conf` image facts (current image, its ID, the rollback tag and its ID) from the server:
-   `docker inspect -f '{{.Config.Image}} {{.Image}}' $(docker ps -q --filter label=com.docker.compose.service=legal-agreements)`.
+4. `prod.conf` image facts need no change for an update: the update keeps the running image as its own rollback
+   target. Change them only if support asks (for the record: `docker inspect -f '{{.Config.Image}} {{.Image}}'
+   $(docker ps -q --filter label=com.docker.compose.service=legal-agreements)`).
 5. Build the package with `tools/make_agreements_legal_bundle.sh`; on the server run `validate-release.sh`, then
    `agreements.sh preflight`, then `agreements.sh update`.
 
 ### After a successful update
 
-The image that now runs becomes the next rollback point: `docker tag <new image> tfsc-agreements:rollback-<date>`, then
-record it and its ID in `prod.conf` (`CURRENT_IMAGE*`, `ROLLBACK_IMAGE*`) for the next release. Keep the previous rollback
-image until the next update has been running without problems.
+Nothing to do by hand. The next update tags the image that then runs as its rollback target by itself. Keep the
+previous rollback image until the next update has been running without problems (no prune).
 
 ## 5. Things only the server can confirm (checked by `preflight`, listed in VALIDATION-REPORT.md)
 
@@ -114,3 +117,5 @@ container names, memory limits or web processes.
 - `pg_restore --list` stops reading after the table of contents; the copy is therefore verified by reading all of it
   first, then the list.
 - A release that cannot start is recognised from its log after a minute; keep that check (less downtime).
+- (5.6) The package must work whatever production runs (5.3 at 0014 or 5.4 at 0015) without editing `prod.conf`: the
+  preflight accepts every revision this release can upgrade from, and the update keeps the running image as rollback.

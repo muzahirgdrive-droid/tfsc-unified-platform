@@ -5,7 +5,9 @@
 #   sudo ./agreements.sh preflight     read-only: everything an update relies on, compared with the running containers
 #   sudo ./agreements.sh update        backup (encrypted, verified), build the new application image, migrate, switch
 #                                      legal-agreements and agreements-worker only; back to the previous image if unhealthy
-#   sudo ./agreements.sh rollback      back to ROLLBACK_IMAGE (web and worker only; the database is not downgraded)
+#   sudo ./agreements.sh rollback      back to the image that ran before the update (web and worker only; the database
+#                                      is not downgraded). The update tags that image itself and records it in
+#                                      state/rollback-image, so prod.conf never needs a hand edit between releases.
 #   ./agreements.sh help               every command
 #
 # Never touched by this script: PostgreSQL, backup and ClamAV containers, volumes, the Caddy configuration, the firewall,
@@ -62,6 +64,29 @@ active_image() {   # the image the web service runs now (name as the container r
   if [ -n "$c" ]; then docker inspect -f '{{.Config.Image}}' "$c"; return; fi
   [ -f "$STATE_DIR/active-image" ] && { cat "$STATE_DIR/active-image"; return; }
   echo "$CURRENT_IMAGE"
+}
+
+ROLLBACK_STATE=$STATE_DIR/rollback-image   # "TAG ID" of the image a rollback returns to (written by update; overrides prod.conf)
+load_rollback() {   # use the recorded rollback image when it still exists with the recorded id
+  [ -f "$ROLLBACK_STATE" ] || return 0
+  local t i; read -r t i < "$ROLLBACK_STATE" || true
+  [ -n "${t:-}" ] && [ -n "${i:-}" ] && [ "$(image_id "$t")" = "$i" ] && { ROLLBACK_IMAGE=$t; ROLLBACK_IMAGE_ID=$i; }
+  return 0
+}
+keep_running_as_rollback() {   # tag the image web runs now (adds a tag; nothing is removed) and make it the rollback target
+  local aid tag; aid=$(docker inspect -f '{{.Image}}' "$(running_cid "$WEB")")
+  [ -n "$aid" ] || die "The running web image could not be read. Nothing was changed."
+  [ "$aid" = "$(image_id "$ROLLBACK_IMAGE")" ] && return 0
+  if [ -n "$(image_id "$NEW_IMAGE")" ] && [ "$aid" = "$(image_id "$NEW_IMAGE")" ]; then   # already on this release: keep the earlier target
+    info "web already runs $NEW_IMAGE; the rollback target stays $ROLLBACK_IMAGE"; return 0
+  fi
+  tag="$APP_REPO:rollback-$(date -u +%Y%m%d)-$(printf '%s' "${aid#sha256:}" | cut -c1-12)"
+  case " $FORBIDDEN_IMAGES " in *" $tag "*) die "The rollback tag $tag is a protected tag. Nothing was changed.";; esac
+  if [ -n "$(image_id "$tag")" ] && [ "$(image_id "$tag")" != "$aid" ]; then die "The tag $tag already names another image. Nothing was changed."; fi
+  docker tag "$aid" "$tag" || die "The running image could not be tagged as $tag. Nothing was changed."
+  mkdir -p "$STATE_DIR"; printf '%s %s\n' "$tag" "$aid" > "$ROLLBACK_STATE"
+  ROLLBACK_IMAGE=$tag; ROLLBACK_IMAGE_ID=$aid
+  info "the image running now is kept as $tag ($aid): a rollback returns exactly to it"
 }
 
 RUNTIME=$STATE_DIR/compose.runtime.yaml   # what the running containers have (written by capture_runtime; mode 600)
@@ -150,10 +175,8 @@ cmd_preflight() {
     [ "$aid" = "$CURRENT_IMAGE_ID" ] && pf_ok "the running web image is the verified one (CURRENT_IMAGE_ID)" \
       || pf_warn "the running web image $aid is not CURRENT_IMAGE_ID in prod.conf (already updated, or prod.conf is out of date)"
     rid=$(image_id "$ROLLBACK_IMAGE")
-    if [ -z "$rid" ]; then pf_fail "rollback image $ROLLBACK_IMAGE does not exist"
-    elif [ "$rid" != "$ROLLBACK_IMAGE_ID" ]; then pf_fail "rollback image $ROLLBACK_IMAGE is $rid, not ROLLBACK_IMAGE_ID $ROLLBACK_IMAGE_ID"
-    elif [ "$rid" != "$aid" ]; then pf_warn "rollback image $ROLLBACK_IMAGE is not the image running now ($aid); a rollback returns to $ROLLBACK_IMAGE"
-    else pf_ok "rollback image $ROLLBACK_IMAGE exists and is exactly the running image"; fi
+    if [ -n "$rid" ] && [ "$rid" = "$aid" ] && [ "$rid" = "$ROLLBACK_IMAGE_ID" ]; then pf_ok "rollback image $ROLLBACK_IMAGE exists and is exactly the running image"
+    else pf_ok "the update will keep the running image ($aid) under the tag $APP_REPO:rollback-<date>-$(printf '%s' "${aid#sha256:}" | cut -c1-12) and return to it on a rollback (a tag is added; nothing is removed)"; fi
     [ "$(docker inspect -f '{{.Image}}' "$(running_cid "$WORKER")" 2>/dev/null)" = "$aid" ] && pf_ok "worker runs the same image as web" || pf_warn "worker runs a different image than web"
   fi
   local img; for img in "$POSTGRES_IMAGE" "$BACKUP_IMAGE" "$CLAMAV_IMAGE"; do
@@ -189,8 +212,10 @@ cmd_preflight() {
       [ "$got" = "${item#*=}" ] && pf_ok "PostgreSQL ${item%%=*} = $got" || pf_warn "PostgreSQL ${item%%=*} = ${got:-?} (expected ${item#*=})"
     done
     local rev; rev=$(db_revision "$dbc")
-    case "$rev" in 0014_integration_feed|0015_reminders) pf_ok "database revision $rev (this release applies 0015_reminders only)";;
-      *) pf_fail "database revision ${rev:-unknown}: this release expects 0014_integration_feed (or 0015_reminders after an earlier attempt)";; esac
+    case "$rev" in
+      0014_integration_feed|0015_reminders|0016_document_facts) pf_ok "database revision $rev (this release adds only new tables and columns up to 0017_team_corrections)";;
+      0017_team_corrections) pf_ok "database revision $rev (already at this release's revision; nothing to apply)";;
+      *) pf_fail "database revision ${rev:-unknown}: this release expects 0014_integration_feed, 0015_reminders, 0016_document_facts or 0017_team_corrections";; esac
   fi
   # the backup container can make and check the encrypted copy
   local bc; bc=$(running_cid "$BACKUP")
@@ -360,10 +385,10 @@ cmd_update() {
   case " $FORBIDDEN_IMAGES $ROLLBACK_IMAGE $CURRENT_IMAGE " in *" $NEW_IMAGE "*) die "The new image tag $NEW_IMAGE collides with a protected tag.";; esac
   # 1-2 and everything else that must hold before anything changes
   cmd_preflight || die "Preflight failed: nothing was changed."
-  [ "$(docker inspect -f '{{.Image}}' "$(running_cid "$WEB")")" != "$(image_id "$ROLLBACK_IMAGE")" ] && [ "${ALLOW_OTHER_RUNNING:-0}" != 1 ] && \
-    die "The running image is not $ROLLBACK_IMAGE, so a rollback would not return to what runs now. Nothing was changed. (prod.conf: set ROLLBACK_IMAGE to the running image's tag.)"
   local before rev0 rev1 dbc; dbc=$(running_cid "$DB"); before=$(infra_fingerprint); rev0=$(db_revision "$dbc")
   confirm "Update $DOMAIN to $(new_version)? (backup, build, migrate, switch web and worker)" || die "Nothing was changed."
+  # the image running now becomes the rollback target (whatever release it is), so a rollback returns exactly to it
+  keep_running_as_rollback
   # the running containers' settings, for the new containers (server only, mode 600)
   APP_IMAGE=$NEW_IMAGE capture_runtime "$RUNTIME" || die "The settings of the running containers could not be read. Nothing was changed."
   # tfsc-link: created only when missing (OCS reads the feed over it); no other network is created or changed
@@ -390,7 +415,7 @@ cmd_update() {
   printf '%s %s %s -> %s\n' "$(date -u +%FT%TZ)" "$NEW_IMAGE" "$rev0" "$rev1" >> "$STATE_DIR/history.txt"
   say "Updated to $(new_version). Database $rev0 -> $rev1. Pre-update copy: /backups/$PREDUMP_NAME"
   info "Rollback, if needed: sudo $0 rollback   (returns to $ROLLBACK_IMAGE; keep it and $NEW_IMAGE)"
-  info "Next update: set ROLLBACK_IMAGE in prod.conf to a tag of $NEW_IMAGE (PRODUCTION-ADAPTATION.md, 'After a successful update')."
+  info "Next update: nothing to edit; it keeps $NEW_IMAGE as its rollback target by itself."
 }
 
 cmd_rollback() {
@@ -452,7 +477,7 @@ cmd_help() {
 Usage: $0 <command> [--yes]     (production: $DOMAIN, project $PROJECT)
   preflight          read-only checks before an update (as root)
   update             encrypted verified copy, build, migrate, switch $WEB and $WORKER; automatic step back if unhealthy
-  rollback           switch $WEB and $WORKER back to $ROLLBACK_IMAGE (database not downgraded)
+  rollback           switch $WEB and $WORKER back to the image that ran before the update (database not downgraded)
   predump            only the encrypted, verified copy of the database
   status             containers, versions, database revision, pre-update copies, backups
   logs [service]     follow logs ($WEB and $WORKER by default)
@@ -465,6 +490,7 @@ EOF
 }
 
 main() {
+  load_rollback
   local cmd=${1:-help} a args=()
   [ $# -gt 0 ] && shift
   for a in "$@"; do if [ "$a" = --yes ]; then YES=1; else args+=("$a"); fi; done

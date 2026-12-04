@@ -1,4 +1,83 @@
-# Change log: TFSC Agreements 5.4, production package for legal.24-7consultancy.cloud
+# Change log: TFSC Agreements, production package for legal.24-7consultancy.cloud
+
+## Package 5.6.0-legal.1 (TFSC Agreements 5.6.0)
+
+`TFSC-Agreements-Legal-5.6.0-legal.1-<date>-<commit>.zip`. It installs over 5.3 (revision 0014) or over 5.4
+(package 5.4.0-legal.2, revision 0015) with the same three commands, and no file needs editing on the server.
+
+### The design
+
+The original design of 5.4 is kept. The trial look in the style of TFS Client Success (5.5, `house.css`) is removed;
+the sign-in page and every screen look as in 5.4. New screens use the same styles.
+
+### New in 5.6
+
+1. **Team access to agreements.** A switch per user in Create user and Edit user (Super Admin; an Admin can pass on only
+   rights they have). Off by default for every existing user: they keep seeing only their own work. On: the person sees
+   every client, agreement and envelope, plus the rights ticked: create agreements for any client; send and follow up
+   on any envelope; read and answer client replies; correct, resend or void anyone's envelope. **Team access for
+   everyone** sets it for all Admins and Users at once. Every change is in the Activity log. The users list shows "Own
+   work" or "Team" with the rights.
+2. **Inbox for client replies.** Every email reply from a client, with the envelope it belongs to. Answer from the
+   company mailbox (the answer is kept with the reply), mark handled, show handled or open ones. The envelope's page
+   shows its replies with their state and a link to answer.
+3. **Correct a sent envelope, like DocuSign, and more.** Correct menu on an envelope out for signature:
+   - *Edit the agreement*: the details (client name, address, signatory, title, email, dates, governing state, notice,
+     payment and cure days, special terms) and the wording of every clause, with a red-line of each change and a
+     summary of what the client will see. The agreement is generated again from the corrected details;
+   - *Replace, remove or add documents*: keep, replace or remove each document, add new PDF or Word files (scanned
+     for viruses, as uploads always are);
+   - *Recipients and fields*, *Names, emails and access codes* (as before).
+
+   Sending a correction voids every old signing link. Everyone receives a new link with the reason; a person who had
+   already signed is asked to sign again. Fields placed by hand are kept where their page still exists. The earlier
+   version of the agreement (its details and files) and every removed document are **kept** and can be downloaded
+   from the envelope's history; nothing is deleted. A correction is refused while the agreement is in a CRM review,
+   when another envelope of the same agreement is completed or being completed, or once the envelope is no longer out
+   for signature.
+4. **Clause library** (Admin): the company's own wording for each standard clause, per company and agreement type,
+   with find, history of every saved version, "put back standard" and lock (a locked clause can be changed in a
+   correction only by a Super Admin). New agreements use the company wording.
+
+### From 5.5 (kept)
+
+Uploaded PDFs of an agreement generated here are recognised (type, client, fee and date changes made in Word), and
+the client's status and the Client Success feed follow the upload (values only; the feed's shape is unchanged).
+A signed BAA is not generated again unless replaced with a reason. Initials stay off letterhead artwork. The Create user
+dialog scrolls with Save always visible.
+
+### Database
+
+Migrations `0016_document_facts` and `0017_team_corrections`: new tables and one new empty column, nothing existing
+changed (MIGRATION-REVIEW.md). From 5.3 the update also applies `0015_reminders` (unchanged from 5.4).
+
+### OCS (TFS Onboarding and Client Success)
+
+Not changed. The integration feed (`/api/integration/v1`), its schemas, its address, its tokens and the `tfsc-link`
+network are the same; the released schemas in `packages/integration-contract/agreements-v1/released` are byte for byte
+those of 5.4. The update checks that OCS still reaches the feed if it did before.
+
+### Production scripts
+
+- `agreements.sh update` keeps the image running at that moment as the rollback target by itself (adds the tag
+  `tfsc-agreements:rollback-<date>-<id>`, records it in `state/rollback-image`); `rollback` returns to it. Before, a
+  second update needed `ROLLBACK_IMAGE` edited by hand in `prod.conf`.
+- `preflight` accepts revisions 0014, 0015, 0016 and 0017.
+- `prod.conf`: `PACKAGE_BUILD=5.6.0-legal.1`, `KNOWN_MIGRATIONS` with 0016 and 0017. Every production fact unchanged.
+
+### Application files changed since package 5.4.0-legal.2
+
+```
+new  corrections.py wording.py wording.js inbox.js ui_kit.js agreement_reader.py inbox.py
+new  migrations/versions/0016_document_facts.py migrations/versions/0017_team_corrections.py
+     app.js client_import.py client_records.py clients.py database.py esign.js esign.py esign_db.py esign_pdf.py
+     followups.py index.html integration_v1.py mailer.py marks.py migrate.py portal.js portal.py reminders.py
+     security.py server.py ui.css worker.py
+```
+
+---
+
+# Earlier: package 5.4.0-legal.2
 
 Package `TFSC-Agreements-Legal-5.4.0-legal.2-<date>-<commit>.zip` (build 5.4.0-legal.2; replaces 5.4.0 legal build 1, `0cf8ef5`). It contains the full 5.4 release plus the production
 adaptation. It replaces the earlier 5.4 ZIP (`TFSC-Agreements-Deploy-2026-11-25-97e2d02.zip`), which carried only the

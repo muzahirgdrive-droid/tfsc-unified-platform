@@ -28,6 +28,9 @@
   <script src="/catalog.js" defer></script>
   <script src="/followups.js" defer></script>
   <script src="/reminders.js" defer></script>
+  <script src="/ui_kit.js" defer></script>
+  <script src="/inbox.js" defer></script>
+  <script src="/wording.js" defer></script>
 </head>
 <body data-view="home">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -39,6 +42,7 @@
         <a href="#/home" data-nav="home">Home</a>
         <a href="#/agreements" data-nav="agreements">Agreements<span class="nav-count" id="esign-count" hidden></span></a>
         <a href="#/templates" data-nav="templates">Templates</a>
+        <a href="#/inbox" data-nav="inbox">Inbox<span class="nav-count" id="inbox-count" hidden></span></a>
         <a href="#/clients" data-nav="clients">Clients</a>
         <a href="#/create" data-nav="create">Create agreement</a>
         <a href="#/reports" data-nav="reports">Reports</a>
@@ -52,6 +56,7 @@
             <a role="menuitem" href="#/admin/email-trust" data-super>Email trust &amp; verified sender</a>
             <a role="menuitem" href="#/admin/services" data-super="">Services &amp; pricing</a>
             <a role="menuitem" href="#/admin/agreement-types" data-super="">Agreement types</a>
+            <a role="menuitem" href="#/admin/clauses" data-super="">Clause library</a>
             <a role="menuitem" href="#/admin/integrations" data-super="">Integrations</a>
             <a role="menuitem" href="#/admin/reminders" data-super="">Reminders</a>
             <a role="menuitem" href="#/admin/system" data-super="">System check</a>
@@ -79,6 +84,7 @@
     <div id="loading" class="loading-panel" role="status"><span class="spinner"></span>Preparing your workspace…</div>
 
     <section id="home-view" class="portal-view" aria-label="Home"></section>
+    <section id="inbox-view" class="portal-view" aria-label="Inbox" hidden></section>
 
     <section id="builder-view" class="builder-view" hidden aria-labelledby="builder-title">
       <div class="page-head"><div><p class="eyebrow">CREATE AGREEMENT</p><h1 id="builder-title">Prepare a new agreement</h1><p class="page-sub">Business Associate Agreement, Services Agreement and Mutual NDA on your company letterhead, in Word and PDF.</p></div></div>

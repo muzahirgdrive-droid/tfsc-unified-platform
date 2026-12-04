@@ -1,5 +1,6 @@
 """Session authentication and authorization shared by API and workers."""
 import hashlib, os, secrets, time
+from collections.abc import Mapping
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, InvalidHashError
 from sqlalchemy import select, or_, false
@@ -31,7 +32,7 @@ RIGHT_LABELS={'view':'See every client, agreement and envelope','create':'Create
               'correct':"Correct, resend or void anyone's envelope"}
 def team_rights(user):
     """The person's team rights as {right: bool}; all False when team access is off (Super Admins see everything anyway)."""
-    raw=user.get('team_access') if isinstance(user,dict) else None
+    raw=user.get('team_access') if isinstance(user,Mapping) else None   # a dict or a database row
     raw=raw if isinstance(raw,dict) else {}
     on=raw.get('view') is True
     return {r:on and raw.get(r) is True for r in RIGHTS}

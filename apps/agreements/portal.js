@@ -7,9 +7,9 @@
  function error(e){$('app-error').textContent=e.message;$('app-error').hidden=false;}
  function action(text,fn,cls='button button-quiet'){const b=elem('button',text,cls);b.type='button';b.addEventListener('click',()=>Promise.resolve().then(fn).catch(error));return b;}
  // ------------------------------------------------------------------ views and navigation
- const SECTIONS={home:'home-view',builder:'builder-view',history:'history-view',users:'users-view',esign:'esign-view',mailboxes:'mailbox-view',reports:'reports-view',activity:'activity-view',admin:'admin-view'};
- const NAV={home:'home',builder:'create',history:'clients',users:'admin',esign:'agreements',mailboxes:'admin',reports:'reports',activity:'activity',admin:'admin'};
- const TITLES={home:'Home',builder:'Create agreement',history:'Clients',users:'Users & permissions',esign:'Agreements',mailboxes:'Company mailboxes',reports:'Reports',activity:'Activity log',admin:'Admin'};
+ const SECTIONS={inbox:'inbox-view',home:'home-view',builder:'builder-view',history:'history-view',users:'users-view',esign:'esign-view',mailboxes:'mailbox-view',reports:'reports-view',activity:'activity-view',admin:'admin-view'};
+ const NAV={inbox:'inbox',home:'home',builder:'create',history:'clients',users:'admin',esign:'agreements',mailboxes:'admin',reports:'reports',activity:'activity',admin:'admin'};
+ const TITLES={inbox:'Inbox',home:'Home',builder:'Create agreement',history:'Clients',users:'Users & permissions',esign:'Agreements',mailboxes:'Company mailboxes',reports:'Reports',activity:'Activity log',admin:'Admin'};
  function closeMenus(){document.querySelectorAll('.menu-list').forEach(m=>{m.hidden=true;});document.querySelectorAll('[aria-haspopup]').forEach(b=>b.setAttribute('aria-expanded','false'));$('topnav').classList.remove('open');$('nav-toggle').setAttribute('aria-expanded','false');}
  function view(mode,nav){if(mode!=='esign'&&document.body.dataset.view==='esign'&&window.esignLeave&&!window.esignLeave())return false;
   document.body.dataset.view=mode;document.title=`${TITLES[mode]||'TFSC Agreements'} · TFSC Agreements`;
@@ -24,6 +24,7 @@
  function route(){const hash=location.hash||'#/home';const [,top='home',a='',b='']=hash.split('/');
   const go=(mode,nav,fn)=>{if(view(mode,nav))Promise.resolve().then(fn).catch(error);};
   if(top==='agreements')return go('esign','agreements',()=>window.esignShowList?.(a||'action'));
+  if(top==='inbox')return go('inbox','inbox',()=>window.inboxShow?.(a));
   if(top==='templates')return go('esign','templates',()=>window.esignShowList?.('templates'));
   if(top==='envelope'&&/^[a-f0-9]{32}$/.test(a))return go('esign','agreements',()=>window.esignOpen?.(a));
   if(top==='send')return go('esign','agreements',()=>window.esignStart?.());
@@ -35,7 +36,7 @@
   if(top==='activity'&&user.role!=='user')return go('activity','activity',()=>window.activityShow?.());
   if(top==='admin'&&user.role!=='user'){
    if(a==='users')return go('users','admin',loadUsers);
-   if(user.role==='super_admin'){if(a==='mailboxes')return go('mailboxes','admin',()=>window.esignShowMailboxes?.());if(['companies','email-trust','workspace'].includes(a))return go('admin','admin',()=>window.adminShow?.(a));if(['services','agreement-types','system'].includes(a))return go('admin','admin',()=>window.catalogShow?.(a));if(a==='integrations')return go('admin','admin',()=>window.integrationsShow?.());if(a==='reminders')return go('admin','admin',()=>window.remindersShowAdmin?.(['optouts','guards'].includes(b)?b:'rules'));}
+   if(user.role==='super_admin'){if(a==='mailboxes')return go('mailboxes','admin',()=>window.esignShowMailboxes?.());if(['companies','email-trust','workspace'].includes(a))return go('admin','admin',()=>window.adminShow?.(a));if(['services','agreement-types','system'].includes(a))return go('admin','admin',()=>window.catalogShow?.(a));if(a==='clauses')return go('admin','admin',()=>window.clausesShow?.());if(a==='integrations')return go('admin','admin',()=>window.integrationsShow?.());if(a==='reminders')return go('admin','admin',()=>window.remindersShowAdmin?.(['optouts','guards'].includes(b)?b:'rules'));}
    return go('users','admin',loadUsers);}
   const denied={activity:'the Activity log',admin:'the Admin screens'}[top];
   go('home','home',async()=>{await window.homeShow?.();if(denied){$('app-error').textContent='You do not have access to '+denied+'. Ask an administrator if you need it.';$('app-error').hidden=false;}});void b;}
@@ -54,7 +55,7 @@
  window.portalReady=c=>{config=c;user=c.user;const ws=c.workspace||{};
   $('account-name').textContent=user.name;$('account-role').textContent=ROLE[user.role]||user.role;$('account-email').textContent=user.email;
   $('user-avatar').textContent=user.name.split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0].toUpperCase()).join('')||'·';
-  $('nav-admin').hidden=user.role==='user';$('team-everyone').hidden=user.role!=='super_admin';$('nav-activity').hidden=user.role==='user';
+  setTimeout(()=>window.inboxCount?.());$('nav-admin').hidden=user.role==='user';$('team-everyone').hidden=user.role!=='super_admin';$('nav-activity').hidden=user.role==='user';
   document.querySelectorAll('#nav-admin [data-super]').forEach(a=>{a.hidden=user.role!=='super_admin';});
   $('signature-settings-link').hidden=user.role!=='super_admin';
   if(ws.help_email){$('help-email-link').textContent=ws.help_email;$('help-email-link').href='mailto:'+ws.help_email;$('help-email-button').href='mailto:'+ws.help_email+'?subject='+encodeURIComponent((ws.portal_name||'TFSC Agreements')+' support');}

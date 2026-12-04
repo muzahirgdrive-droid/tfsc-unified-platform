@@ -314,7 +314,12 @@ def build_documents(data, contract_id, company=None):
             current['effective_date'] = data['baa_effective_date']
         if kind in DOCUMENT_TITLES:
             builder = {'baa':build_baa,'services':build_services,'nda':build_nda}[kind]
-            documents.append(dict(type=kind,title=DOCUMENT_TITLES[kind],stem=DOCUMENT_STEMS[kind],blocks=builder(current,contract_id),data=current))
+            blocks=builder(current,contract_id)
+            if current.get('wording'):
+                # the company's clause library wording copied in at generation, and wording corrected later (wording.py)
+                import wording
+                blocks=wording.for_payload(kind,blocks,current,contract_id)
+            documents.append(dict(type=kind,title=DOCUMENT_TITLES[kind],stem=DOCUMENT_STEMS[kind],blocks=blocks,data=current))
         else:
             import doc_types
             t=dict(data['custom_types'][kind],_key=kind)

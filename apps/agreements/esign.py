@@ -405,32 +405,45 @@ def _default_setup(c, envelope: dict, contract: dict, box: dict) -> None:
         company = dict(client, id=db.uid(), role_name='Company signer', routing_order=2, name=entity['signatory'], email=box.get('signer_email') or '')
         c.execute(recipients.insert().values(**company))
     for doc in c.execute(select(documents).where(documents.c.envelope_id == envelope['id'])).mappings():
-        # The client initials every page, in the free band above the footer.
-        for page, spot in enumerate(suggestion(bytes(doc['pdf']), doc['sha256'], True, 1)['initials'][0], start=1):
-            add_field(c, envelope['id'], doc['id'], client['id'], page, 'initials', spot, True)
-        anchors = anchors_of(bytes(doc['pdf']), doc['sha256'])
-        if not anchors:
-            continue
-        side = anchors['client']
-        plan = [('signature', side['signature'], True)]
-        if side.get('name', {}).get('blank'):
-            plan.append(('name', side['name'], True))
-        if side.get('title', {}).get('blank'):
-            plan.append(('title', side['title'], True))
-        plan.append(('date_signed', side['date'], True))
-        for kind, anchor, required in plan:
-            add_field(c, envelope['id'], doc['id'], client['id'], anchors['page'], kind, esign_pdf.placement(anchor, kind), required)
-        if company:
-            add_field(c, envelope['id'], doc['id'], company['id'], anchors['page'], 'signature', esign_pdf.placement(anchors['company']['signature'], 'signature'), True)
-        # A service offered with several fee options: the client marks the option they accept (required to finish).
-        import revised_content
-        offered = {revised_content.service_name(s): s['options'] for s in payload.get('services', []) if len(s.get('options') or []) > 1}
-        if offered and (doc['agreement'] == 'services' or str(doc['agreement']).startswith('x_')):
-            for spot in esign_pdf.fee_option_spots(bytes(doc['pdf'])):
-                name = spot['service'] if spot['service'] in offered else (next(iter(offered)) if len(offered) == 1 else None)
-                if name:
-                    add_field(c, envelope['id'], doc['id'], client['id'], spot['page'], 'dropdown', spot['box'], True, label=f'Fee option for {name}'[:100],
-                              options={'choices': [f'Option {revised_content.LETTERS[i]}' for i in range(len(offered[name]))]})
+        place_default_fields(c, envelope, dict(doc), client['id'], company['id'] if company else None, payload)
+
+
+def place_default_fields(c, envelope: dict, doc: dict, client_id: str, company_id: str | None, payload: dict) -> int:
+    """The fields of a generated agreement: the client initials every page and signs beside the client column (name, title
+    and date where the page leaves them blank); the company signer, if any, signs beside the company column; a service with
+    several fee options gets a required choice. Returns how many fields were placed."""
+    placed = 0
+    # The client initials every page, in the free band above the footer.
+    for page, spot in enumerate(suggestion(bytes(doc['pdf']), doc['sha256'], True, 1)['initials'][0], start=1):
+        add_field(c, envelope['id'], doc['id'], client_id, page, 'initials', spot, True)
+        placed += 1
+    anchors = anchors_of(bytes(doc['pdf']), doc['sha256'])
+    if not anchors:
+        return placed
+    side = anchors['client']
+    plan = [('signature', side['signature'], True)]
+    if side.get('name', {}).get('blank'):
+        plan.append(('name', side['name'], True))
+    if side.get('title', {}).get('blank'):
+        plan.append(('title', side['title'], True))
+    plan.append(('date_signed', side['date'], True))
+    for kind, anchor, required in plan:
+        add_field(c, envelope['id'], doc['id'], client_id, anchors['page'], kind, esign_pdf.placement(anchor, kind), required)
+        placed += 1
+    if company_id:
+        add_field(c, envelope['id'], doc['id'], company_id, anchors['page'], 'signature', esign_pdf.placement(anchors['company']['signature'], 'signature'), True)
+        placed += 1
+    # A service offered with several fee options: the client marks the option they accept (required to finish).
+    import revised_content
+    offered = {revised_content.service_name(s): s['options'] for s in payload.get('services', []) if len(s.get('options') or []) > 1}
+    if offered and (doc['agreement'] == 'services' or str(doc['agreement']).startswith('x_')):
+        for spot in esign_pdf.fee_option_spots(bytes(doc['pdf'])):
+            name = spot['service'] if spot['service'] in offered else (next(iter(offered)) if len(offered) == 1 else None)
+            if name:
+                add_field(c, envelope['id'], doc['id'], client_id, spot['page'], 'dropdown', spot['box'], True, label=f'Fee option for {name}'[:100],
+                          options={'choices': [f'Option {revised_content.LETTERS[i]}' for i in range(len(offered[name]))]})
+                placed += 1
+    return placed
 
 
 def _client_signer(c, envelope: dict, client: dict) -> None:
@@ -869,7 +882,13 @@ def advance(c, envelope: dict) -> None:
             if r['role'] == 'in_person':
                 host_email(c, envelope, r)
             else:
-                recipient_email(c, envelope, dict(r, status='sent'), 'copy' if r['role'] == 'cc' else 'invite')
+                # after a correction of the documents (corrections.py) each person's next email says what changed, and whether
+                # their earlier signature no longer applies
+                note = settings.get('correction') or {}
+                if r['role'] != 'cc' and r['id'] in (note.get('to') or []):
+                    recipient_email(c, envelope, dict(r, status='sent'), 'corrected', {'correction': note.get('text') or '', 'sign_again': r['id'] in (note.get('signed') or [])})
+                else:
+                    recipient_email(c, envelope, dict(r, status='sent'), 'copy' if r['role'] == 'cc' else 'invite')
 
 
 # ------------------------------------------------------------------ sender actions on an envelope in progress
