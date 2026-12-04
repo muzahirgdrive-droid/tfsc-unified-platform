@@ -1,5 +1,32 @@
 # Change log: TFSC Agreements, production package for legal.24-7consultancy.cloud
 
+## Package 5.6.0-legal.2 (TFSC Agreements 5.6.0): authenticated pre-update copies
+
+A maintenance correction of 5.6.0-legal.1, limited to the encrypted pre-update copy. The application, migrations,
+database schema, OCS integration, Caddy, PostgreSQL, ClamAV, volumes and every other safeguard are unchanged.
+
+- **Why:** the copy was encrypted with AES-256-CBC. CBC hides the content but does not detect changes: a modified copy
+  could decrypt without an error.
+- **Encrypt-then-MAC:** the copy itself is made exactly as before (same cipher, same passphrase, so older copies and
+  tools stay compatible). Beside it, `<copy>.dump.enc.auth` records the file name, size, database, time, the
+  encryption and the key derivation, and an HMAC-SHA256 over that record and every byte of the encrypted copy. The
+  HMAC key is derived from the backup passphrase with PBKDF2-HMAC-SHA256, a random 128-bit salt of its own and
+  600000 iterations, so it is independent of the encryption key.
+- **Checked before every decryption:** `agreements.sh update` (and `predump`) authenticates the new copy, then checks
+  authentication again before each decrypting check (every block read by pg_restore; the table list). Any failure stops
+  the update before anything changes. The manual restore (UPDATE-AND-ROLLBACK.md, F.1) authenticates first; its
+  `restore` step authenticates again and decrypts only after that.
+- **No secret exposed:** openssl reads the passphrase from the backup container's environment (`-pass env:`); the
+  derived key exists only in shell variables and pipes inside the backup container. Neither appears in a command line,
+  log or output.
+- **Existing copies:** never changed, signed afterwards or removed. A copy without `.auth` is reported as
+  UNAUTHENTICATED and refused by the new tool; it stays recoverable with the earlier procedure (F.2), with a warning.
+- Preflight also checks the backup container has `xxd` and an openssl with `-saltlen` (3.2 or later).
+
+Files: `deploy/agreements-legal/backup-auth.sh` (new), `agreements.sh` (and the same file at the top of the package),
+`validate-release.sh` (checks backup-auth.sh is present), `prod.conf` (`PACKAGE_BUILD=5.6.0-legal.2`),
+UPDATE-AND-ROLLBACK.md (= START-HERE.md), CHANGELOG-LEGAL.md, VALIDATION-REPORT.md.
+
 ## Package 5.6.0-legal.1 (TFSC Agreements 5.6.0)
 
 `TFSC-Agreements-Legal-5.6.0-legal.1-<date>-<commit>.zip`. It installs over 5.3 (revision 0014) or over 5.4

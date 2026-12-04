@@ -44,6 +44,7 @@ fi
 if [ -f "$REL/agreements.sh" ] && [ -f "$LEGAL/agreements.sh" ]; then
   cmp -s "$REL/agreements.sh" "$LEGAL/agreements.sh" && pass "agreements.sh at the top is the production script" || fail "agreements.sh at the top differs from deploy/agreements-legal/agreements.sh"
 fi
+[ -f "$LEGAL/backup-auth.sh" ] && pass "backup-auth.sh present (authentication of the pre-update copy)" || fail "deploy/agreements-legal/backup-auth.sh is missing (agreements.sh predump needs it)"
 
 step "2. YAML and compose rendering (placeholder values only)"
 cat > "$TMP/validation.env" <<'EOF'

@@ -1,4 +1,4 @@
-# TFSC Agreements 5.6.0 (package 5.6.0-legal.1) on legal.24-7consultancy.cloud: update and rollback
+# TFSC Agreements 5.6.0 (package 5.6.0-legal.2) on legal.24-7consultancy.cloud: update and rollback
 
 For **this server only**: project `tfsc-agreements-legal`, web `legal-agreements`, worker `agreements-worker`, database
 `tfsc` (superuser `crm`), Caddy managed separately on `alphabridge_edge`, no published host port. Do not use `upstream/`.
@@ -19,6 +19,7 @@ production does not set stay unset. **Nothing needs to be edited by hand**, whic
 | 5.3 (`tfsc-agreements:20261117-32267ca`) | `0014_integration_feed` | applies 0015, 0016, 0017 |
 | 5.4 (package 5.4.0-legal.2 installed) | `0015_reminders` | applies 0016, 0017 |
 | 5.5 | `0016_document_facts` | applies 0017 |
+| 5.6 (package 5.6.0-legal.1 installed) | `0017_team_corrections` | nothing (only the application image is rebuilt; this package changes the backup authentication only) |
 
 Rollback target: the update tags the image that runs at that moment as
 `tfsc-agreements:rollback-<date>-<first 12 characters of its ID>` (a tag is added; nothing is removed or retagged) and
@@ -33,9 +34,9 @@ return to exactly that image. If that image is already `tfsc-agreements:rollback
    ```
    sudo mkdir -p /opt/tfsc-agreements-legal-releases
    cd /opt/tfsc-agreements-legal-releases
-   sudo unzip /root/TFSC-Agreements-Legal-5.6.0-legal.1-<date>-<commit>.zip
-   cd TFSC-Agreements-Legal-5.6.0-legal.1-<date>-<commit>
-   cat VERSION                                   # build 5.6.0-legal.1, and the commit
+   sudo unzip /root/TFSC-Agreements-Legal-5.6.0-legal.2-<date>-<commit>.zip
+   cd TFSC-Agreements-Legal-5.6.0-legal.2-<date>-<commit>
+   cat VERSION                                   # build 5.6.0-legal.2, and the commit
    ```
    An earlier release folder (for example 5.4.0-legal.2) can stay where it is; it is not used.
 3. Check the package on the server:
@@ -75,7 +76,9 @@ Answer `y`. In order:
 3. writes `state/compose.runtime.yaml` from the running web and worker (mode 600);
 4. creates `tfsc-link` only if it does not exist;
 5. encrypted copy of database `tfsc` in the running **backup** container: `/backups/pre-update-<UTC>.dump.enc`
-   (pg_dump custom format → AES-256-CBC, PBKDF2, the backup passphrase). Verified by decrypting the whole copy into
+   (pg_dump custom format → AES-256-CBC, PBKDF2, the backup passphrase), **authenticated** with HMAC-SHA256
+   (`/backups/pre-update-<UTC>.dump.enc.auth`, section F) and the authentication checked before every decryption.
+   Verified by decrypting the whole copy into
    `pg_restore` (every block read, output discarded) and checking the table list for `alembic_version`, `users`,
    `clients`, `esign_envelopes`, `esign_recipients`, `esign_events`, `documents`. No readable copy is written. If this
    fails, nothing has changed;
@@ -127,7 +130,7 @@ update).
 ## E. Rollback
 
 ```
-cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.1-<date>-<commit>
+cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.2-<date>-<commit>
 sudo ./agreements.sh rollback
 ```
 - It returns to the image recorded in `state/rollback-image` (the one that ran before the update) and checks it still
@@ -147,18 +150,50 @@ migration is already done; the rollback target stays the same).
 ## F. Restoring the pre-update copy (last resort; the owner decides)
 
 This replaces database `tfsc` with the copy: **everything after the copy is lost**. Only with the application stopped
-and only if support asks for it:
+and only if support asks for it. Run the commands from the release folder (it holds `deploy/agreements-legal/backup-auth.sh`).
+
+Every copy made by this package (5.6.0-legal.2 or later) has a second file beside it, `<copy>.dump.enc.auth`: an
+HMAC-SHA256 over the encrypted copy and its metadata (file name, size, database, time), with a key derived from the
+backup passphrase by PBKDF2-HMAC-SHA256 (random 128-bit salt, 600000 iterations). It proves the copy and its metadata
+were written by someone holding this server's backup passphrase and have not been changed since. **Authentication is checked before anything is decrypted
+or restored.** The passphrase and the keys never appear in a command line or in any output.
+
+### F.1 Authenticated copy (`.auth` file present): the normal procedure
+
 ```
+cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.2-<date>-<commit>
 P=tfsc-agreements-legal
 W=$(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=legal-agreements)
 K=$(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=agreements-worker)
 B=$(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=backup)
+docker exec $B ls -l /backups/                     # choose pre-update-YYYYMMDDTHHMMSSZ.dump.enc (and its .auth)
+F=/backups/pre-update-YYYYMMDDTHHMMSSZ.dump.enc
+AUTH="docker exec -i -e PASS_ENV=PGBACKREST_REPO1_CIPHER_PASS -e SOCK=/var/run/postgresql -e DBU=crm $B sh -s --"
+# 1. authenticate (reads only; decrypts nothing). It must print "authenticated: ..." and exit 0.
+$AUTH verify $F tfsc < deploy/agreements-legal/backup-auth.sh && echo AUTHENTICATED
+# 2. only after AUTHENTICATED: stop the application, then restore. "restore" authenticates the copy again and only
+#    then decrypts into pg_restore; on any authentication failure nothing is decrypted and nothing is restored.
 docker stop $W $K
-docker exec $B ls -l /backups/                     # choose pre-update-YYYYMMDDTHHMMSSZ.dump.enc
-docker exec $B sh -c 'set -o pipefail; openssl enc -d -aes-256-cbc -pbkdf2 -pass env:PGBACKREST_REPO1_CIPHER_PASS -in /backups/pre-update-YYYYMMDDTHHMMSSZ.dump.enc | pg_restore -h /var/run/postgresql -U crm -d tfsc --clean --if-exists'
+$AUTH restore $F tfsc < deploy/agreements-legal/backup-auth.sh
 ```
 then `sudo ./agreements.sh rollback` (the copy is at the revision the previous version had). Never run an Alembic
 downgrade.
+
+If step 1 prints `AUTHENTICATION FAILED`, **do not restore that copy**: the copy or its `.auth` file was changed or
+damaged, or the passphrase in the backup container is not the one used when it was made. Keep both files (never delete
+them) and contact support. Choose another authenticated copy if there is one.
+
+### F.2 Legacy copy (no `.auth` file): copies made by earlier packages
+
+**WARNING: such a copy is UNAUTHENTICATED.** AES-256-CBC encryption hides its content but cannot prove it was not
+changed; only the decryption padding and pg_restore's own checks would notice damage. Use it only when no
+authenticated copy will do, and only on support's advice. `backup-auth.sh` refuses it (exit status 2, "UNAUTHENTICATED")
+rather than guessing. The procedure is unchanged from earlier releases:
+```
+docker stop $W $K
+docker exec $B sh -c 'set -o pipefail; openssl enc -d -aes-256-cbc -pbkdf2 -pass env:PGBACKREST_REPO1_CIPHER_PASS -in /backups/pre-update-YYYYMMDDTHHMMSSZ.dump.enc | pg_restore -h /var/run/postgresql -U crm -d tfsc --clean --if-exists'
+```
+then `sudo ./agreements.sh rollback`. Existing copies are never changed, signed afterwards or removed by this package.
 
 ## G. If something does not start
 

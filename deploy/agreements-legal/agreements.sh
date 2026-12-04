@@ -220,8 +220,10 @@ cmd_preflight() {
   # the backup container can make and check the encrypted copy
   local bc; bc=$(running_cid "$BACKUP")
   if [ -n "$bc" ]; then
-    docker exec "$bc" sh -c 'command -v pg_dump && command -v pg_restore && command -v openssl && command -v sha256sum' >/dev/null 2>&1 \
-      && pf_ok "backup container has pg_dump, pg_restore, openssl, sha256sum" || pf_fail "backup container lacks pg_dump, pg_restore, openssl or sha256sum"
+    docker exec "$bc" sh -c 'command -v pg_dump && command -v pg_restore && command -v openssl && command -v sha256sum && command -v xxd' >/dev/null 2>&1 \
+      && pf_ok "backup container has pg_dump, pg_restore, openssl, sha256sum, xxd" || pf_fail "backup container lacks pg_dump, pg_restore, openssl, sha256sum or xxd"
+    docker exec "$bc" sh -c 'openssl enc -help 2>&1 | grep -q -- -saltlen' && pf_ok "backup container's openssl can authenticate the copy (PBKDF2 with a 128-bit salt)" \
+      || pf_fail "backup container's openssl is older than 3.2 (no -saltlen): the copy could not be authenticated"
     docker exec "$bc" sh -c "[ -n \"\${$BACKUP_PASS_ENV:-}\" ]" && pf_ok "backup container has the backup passphrase ($BACKUP_PASS_ENV, value not shown)" || pf_fail "backup container has no $BACKUP_PASS_ENV"
     docker exec "$bc" sh -c "psql -X -h '$DB_SOCKET' -U '$DB_SUPERUSER' -d '$DB_NAME' -Atc 'select 1'" >/dev/null 2>&1 && pf_ok "backup container reaches database $DB_NAME over the socket" || pf_fail "backup container cannot reach database $DB_NAME over $DB_SOCKET"
     docker exec "$bc" sh -c 'test -w /backups' && pf_ok "/backups is writable in the backup container" || pf_fail "/backups is not writable in the backup container"
@@ -292,16 +294,17 @@ cmd_predump() {   # in the running backup container; encrypted while written, ve
     set -eu; set -o pipefail; umask 077; f="/backups/$NAME"
     pg_dump -h "$SOCK" -U "$DBU" -d "$DBN" -Fc | openssl enc -aes-256-cbc -pbkdf2 -salt -pass "env:$PASS_ENV" -out "$f.part"
     mv "$f.part" "$f"' || { docker exec "$bc" sh -c "rm -f '/backups/$name.part'" || true; die "The copy could not be made. Nothing was changed; the current version keeps running."; }
-  say "Verifying the copy: decrypted in memory, every block read by pg_restore, then its table list (no readable copy is written)"
-  # 1. the whole copy decrypts (openssl checks the padding at the end) and pg_restore reads every data block to /dev/null
-  docker exec -e NAME="$name" -e PASS_ENV="$BACKUP_PASS_ENV" "$bc" sh -c '
-    set -eu; set -o pipefail
-    openssl enc -d -aes-256-cbc -pbkdf2 -pass "env:$PASS_ENV" -in "/backups/$NAME" | pg_restore -f /dev/null' \
-    || die "The copy /backups/$name could not be decrypted and read completely. Nothing was changed; do not update until this works."
-  # 2. its table of contents (pg_restore stops reading after it, so only pg_restore's own result counts here)
-  list=$(docker exec -e NAME="$name" -e PASS_ENV="$BACKUP_PASS_ENV" "$bc" sh -c '
-    openssl enc -d -aes-256-cbc -pbkdf2 -pass "env:$PASS_ENV" -in "/backups/$NAME" 2>/dev/null | pg_restore --list') \
-    || die "The table list of /backups/$name could not be read. Nothing was changed; do not update until this works."
+  say "Authenticating the copy (HMAC-SHA256), then verifying it: decrypted in memory, every block read by pg_restore, then its table list (no readable copy is written)"
+  # 0. encrypt-then-MAC: /backups/<copy>.auth holds the metadata and an HMAC-SHA256 over it and every encrypted byte
+  #    (backup-auth.sh, run inside the backup container from stdin; the passphrase and keys never reach a command line)
+  docker exec -i -e PASS_ENV="$BACKUP_PASS_ENV" "$bc" sh -s -- sign "/backups/$name" "$DB_NAME" < "$LEGAL_DIR/backup-auth.sh" \
+    || die "The copy /backups/$name could not be authenticated. Nothing was changed; do not update until this works (the copy is kept)."
+  # 1. authenticated first, then the whole copy decrypts (openssl checks the padding) and pg_restore reads every block
+  docker exec -i -e PASS_ENV="$BACKUP_PASS_ENV" "$bc" sh -s -- check "/backups/$name" "$DB_NAME" < "$LEGAL_DIR/backup-auth.sh" \
+    || die "The copy /backups/$name failed authentication or could not be read completely. Nothing was changed; do not update until this works."
+  # 2. authenticated again, then its table of contents (pg_restore stops reading after it; only its own result counts)
+  list=$(docker exec -i -e PASS_ENV="$BACKUP_PASS_ENV" "$bc" sh -s -- list "/backups/$name" "$DB_NAME" < "$LEGAL_DIR/backup-auth.sh") \
+    || die "The copy /backups/$name failed authentication or its table list could not be read. Nothing was changed; do not update until this works."
   tables=$(printf '%s\n' "$list" | grep -c ' TABLE DATA ' || true)
   for t in alembic_version users clients esign_envelopes esign_recipients esign_events documents; do
     printf '%s\n' "$list" | grep -q " TABLE DATA public $t " || die "The copy has no data for table $t. Nothing was changed; check the copy before updating."
@@ -309,6 +312,7 @@ cmd_predump() {   # in the running backup container; encrypted while written, ve
   sum=$(docker exec "$bc" sha256sum "/backups/$name" | cut -d' ' -f1)
   PREDUMP_NAME=$name
   info "/backups/$name (in volume ${PROJECT}_backups), $(docker exec "$bc" sh -c "du -k '/backups/$name' | cut -f1") KB, sha256 $sum"
+  info "authenticated: /backups/$name.auth (HMAC-SHA256 over the copy and its metadata; checked before every decryption)"
   info "verified: $tables tables with data, including users, clients and the e-signature tables"
   mkdir -p "$STATE_DIR"; printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$name" "$sum" >> "$STATE_DIR/pre-update-copies.txt"
   info "Restore by hand if ever needed: UPDATE-AND-ROLLBACK.md, 'Restoring the pre-update copy'. Old copies are never removed by this script."
