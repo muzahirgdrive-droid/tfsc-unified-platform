@@ -17,20 +17,20 @@ import security as sec
 CHANNELS = {'phone': 'Phone call', 'email': 'Email', 'meeting': 'Meeting', 'message': 'Text / chat', 'other': 'Other'}
 
 
-def _client(c, actor, client_id):
-    row = c.execute(select(db.clients.c.id, db.clients.c.name).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id))).first()
+def _client(c, actor, client_id, right='view'):
+    row = c.execute(select(db.clients.c.id, db.clients.c.name).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id, right))).first()
     if not row:
         raise HTTPException(404, 'Client not found.')
     return row
 
 
-def _envelope(c, actor, envelope_id):
+def _envelope(c, actor, envelope_id, right='view'):
     import esign
-    return esign.get_envelope(c, actor, envelope_id)
+    return esign.get_envelope(c, actor, envelope_id, right=right)
 
 
-def _contract(c, actor, contract_id):
-    row = c.execute(select(db.contracts.c.id, db.contracts.c.client_id).where(db.contracts.c.id == contract_id, sec.scope(actor, db.contracts.c.owner_id),
+def _contract(c, actor, contract_id, right='view'):
+    row = c.execute(select(db.contracts.c.id, db.contracts.c.client_id).where(db.contracts.c.id == contract_id, sec.scope(actor, db.contracts.c.owner_id, right),
                                                                              sec.company_scope(actor, db.contracts.c.entity))).first()
     if not row:
         raise HTTPException(404, 'Agreement not found.')
@@ -82,12 +82,12 @@ def install(app) -> None:
             a = sec.get_actor(request, c)
             envelope_id, contract_id, client_id = payload.get('envelope_id') or None, payload.get('contract_id') or None, payload.get('client_id') or None
             if envelope_id:
-                e = _envelope(c, a, envelope_id)
+                e = _envelope(c, a, envelope_id, 'send')
                 client_id, contract_id = e.get('client_id'), e.get('contract_id') or contract_id
             elif contract_id:
-                client_id = _contract(c, a, contract_id)[1]
+                client_id = _contract(c, a, contract_id, 'send')[1]
             elif client_id:
-                _client(c, a, client_id)
+                _client(c, a, client_id, 'send')
             else:
                 raise HTTPException(400, 'Choose a client or an agreement.')
             channel = payload.get('channel') if payload.get('channel') in CHANNELS else 'other'

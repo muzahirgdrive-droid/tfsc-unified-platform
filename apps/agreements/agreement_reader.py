@@ -225,7 +225,7 @@ def recognise(c, actor: dict, envelope: dict, raw: bytes) -> dict:
                              .where(db.contracts.c.id == ref)).mappings().first()
         if not contract:
             continue
-        visible = c.execute(select(db.contracts.c.id).where(db.contracts.c.id == ref, sec.scope(actor, db.contracts.c.owner_id),
+        visible = c.execute(select(db.contracts.c.id).where(db.contracts.c.id == ref, sec.scope(actor, db.contracts.c.owner_id, 'send'),
                                                             sec.company_scope(actor, db.contracts.c.entity))).first()
         if not visible:
             raise ValueError(f'This PDF is agreement {ref}, which you cannot see. Upload an agreement of this client.')

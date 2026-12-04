@@ -82,7 +82,7 @@ def real_activity(c, actor, client_id: str | None, why: str) -> None:
 # ------------------------------------------------------------------ marking
 def mark_contracts(c, actor: dict, ids: list[str], test: bool) -> int:
     rows = c.execute(select(db.contracts.c.id, db.contracts.c.client_id, db.contracts.c.test).where(
-        db.contracts.c.id.in_(ids), sec.scope(actor, db.contracts.c.owner_id), sec.company_scope(actor, db.contracts.c.entity))).mappings().all()
+        db.contracts.c.id.in_(ids), sec.scope(actor, db.contracts.c.owner_id, 'send'), sec.company_scope(actor, db.contracts.c.entity))).mappings().all()
     if len(rows) != len(ids):
         raise HTTPException(404, 'One or more agreements were not found, or you cannot edit them.')
     changed = 0
@@ -102,7 +102,7 @@ def mark_contracts(c, actor: dict, ids: list[str], test: bool) -> int:
 
 
 def _envelope_scope(actor):
-    return and_(sec.scope(actor, envelopes.c.owner_id), sec.company_scope(actor, envelopes.c.entity))
+    return and_(sec.scope(actor, envelopes.c.owner_id, 'send'), sec.company_scope(actor, envelopes.c.entity))
 
 
 def _mark_envelope_rows(c, actor: dict, ids: list[str], test: bool) -> list[dict]:
@@ -141,13 +141,13 @@ def mark_envelopes(c, actor: dict, ids: list[str], test: bool) -> int:
 
 def mark_client(c, actor: dict, client_id: str, test: bool) -> dict:
     """Marking a client as a test also marks its agreements and envelopes; marking it real changes only the client."""
-    row = c.execute(select(db.clients.c.id).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id), db.clients.c.deleted_at.is_(None))).first()
+    row = c.execute(select(db.clients.c.id).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id, 'send'), db.clients.c.deleted_at.is_(None))).first()
     if not row:
         raise HTTPException(404, 'Client not found.')
     contracts, sent = 0, 0
     if test:
         ids = c.execute(select(db.contracts.c.id).where(db.contracts.c.client_id == client_id, db.contracts.c.test.is_(False),
-                                                        sec.scope(actor, db.contracts.c.owner_id), sec.company_scope(actor, db.contracts.c.entity))).scalars().all()
+                                                        sec.scope(actor, db.contracts.c.owner_id, 'send'), sec.company_scope(actor, db.contracts.c.entity))).scalars().all()
         for contract_id in ids:
             c.execute(update(db.contracts).where(db.contracts.c.id == contract_id).values(test=True))
             db.log(c, actor, 'contract.marked_test', client_id, {'contract_id': contract_id, 'reason': 'client marked as test'})

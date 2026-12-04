@@ -63,7 +63,7 @@ def visible_client(c, actor: dict, name: str):
     Admins and the Super Admin work on their team's clients; looking only at the actor's own clients would create a second
     profile for the same clinic and split its agreements, contacts and files between the two."""
     row = c.execute(select(db.clients.c.id, db.clients.c.owner_id)
-                    .where(sec.scope(actor, db.clients.c.owner_id), db.clients.c.name_key.in_(name_keys(name)), client_trash.live())
+                    .where(sec.scope(actor, db.clients.c.owner_id, 'create'), db.clients.c.name_key.in_(name_keys(name)), client_trash.live())
                     .order_by(case((db.clients.c.owner_id == actor['id'], 0), else_=1), db.clients.c.updated.desc()).limit(1)).first()
     if not row:
         # the actor's own client with this name is in the Trash: say so instead of creating a second one (names are unique)
@@ -100,8 +100,8 @@ def match_name(c, actor: dict, name: str) -> dict:
     return {'match': None, 'similar': similar[:5]}
 
 
-def client_for(c, actor: dict, client_id: str) -> dict:
-    row = c.execute(select(db.clients).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id))).mappings().first()
+def client_for(c, actor: dict, client_id: str, right: str = 'view') -> dict:
+    row = c.execute(select(db.clients).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id, right))).mappings().first()
     if not row:
         raise HTTPException(404, 'Client not found.')
     client_trash.refuse_if_trashed(row)
@@ -253,11 +253,11 @@ def library(c, actor: dict, client: dict) -> list[dict]:
     return items
 
 
-def file_for(c, actor: dict, file_id: str) -> dict:
+def file_for(c, actor: dict, file_id: str, right: str = 'view') -> dict:
     row = c.execute(select(client_files).where(client_files.c.id == file_id)).mappings().first()
     if not row:
         raise HTTPException(404, 'File not found.')
-    client_for(c, actor, row['client_id'])
+    client_for(c, actor, row['client_id'], right)
     return dict(row)
 
 
@@ -347,7 +347,7 @@ def install(app) -> None:  # noqa: C901  (route table)
     def api_profile_save(client_id: str, request: Request, payload: dict = Body(...)):
         with esign.write_tx() as c:
             a = actor_of(request, c)
-            client = client_for(c, a, client_id)
+            client = client_for(c, a, client_id, 'create')
             values = {'profile': profile_values(payload, client['profile']), 'updated': time.time()}
             draft = dict(client['draft'] or {})
             if 'name' in payload:
@@ -372,14 +372,14 @@ def install(app) -> None:  # noqa: C901  (route table)
         flag = marks.flag_of(payload)
         with esign.write_tx() as c:
             a = actor_of(request, c)
-            client_for(c, a, client_id)    # the owner, their Admin or a Super Admin
+            client_for(c, a, client_id, 'create')    # the owner, their Admin or a Super Admin (or team access)
             return marks.mark_client(c, a, client_id, flag)
 
     @app.post('/api/clients/{client_id}/contacts')
     def api_contact_add(client_id: str, request: Request, payload: dict = Body(...)):
         with esign.write_tx() as c:
             a = actor_of(request, c)
-            client_for(c, a, client_id)
+            client_for(c, a, client_id, 'create')
             row = contact_row(c, client_id, payload, a)
             row.update(id=db.uid(), client_id=client_id, created=row['updated'], created_by=a['id'])
             c.execute(client_contacts.insert().values(**row))
@@ -390,7 +390,7 @@ def install(app) -> None:  # noqa: C901  (route table)
     def api_contact_save(client_id: str, contact_id: str, request: Request, payload: dict = Body(...)):
         with esign.write_tx() as c:
             a = actor_of(request, c)
-            client_for(c, a, client_id)
+            client_for(c, a, client_id, 'create')
             existing = c.execute(select(client_contacts).where(client_contacts.c.id == contact_id, client_contacts.c.client_id == client_id)).mappings().first()
             if not existing:
                 raise HTTPException(404, 'Contact not found.')
@@ -422,7 +422,7 @@ def install(app) -> None:  # noqa: C901  (route table)
         upload = checked_upload(payload)
         with esign.write_tx() as c:
             a = actor_of(request, c)
-            client_for(c, a, client_id)
+            client_for(c, a, client_id, 'create')
             if c.execute(select(func.count()).select_from(client_files).where(client_files.c.client_id == client_id)).scalar() >= 2000:
                 raise HTTPException(400, 'This client has too many files. Remove some first.')
             row = dict(upload, id=db.uid(), client_id=client_id, uploaded_by=a['id'], created=time.time())
@@ -443,7 +443,7 @@ def install(app) -> None:  # noqa: C901  (route table)
     def api_file_delete(file_id: str, request: Request):
         with esign.write_tx() as c:
             a = actor_of(request, c)
-            row = file_for(c, a, file_id)
+            row = file_for(c, a, file_id, 'create')
             if row['uploaded_by'] != a['id'] and a['role'] == 'user':
                 raise HTTPException(403, 'Only the person who uploaded this file or an administrator can remove it.')
             if c.execute(select(client_agreements.c.id).where(client_agreements.c.file_id == file_id).limit(1)).first():

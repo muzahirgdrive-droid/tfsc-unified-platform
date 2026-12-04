@@ -36,7 +36,8 @@ import marks
 import security as sec
 import static_assets
 from entities import ENTITIES, get_entity
-from esign_db import client_contacts, document_facts, documents, envelopes, events, fields, inbound, inbound_files, outbox, recipients, sign_sessions, tokens
+from esign_db import (client_contacts, document_facts, documents, envelopes, events, fields, inbound, inbound_files, outbox, recipients, removed_documents,
+                      sign_sessions, tokens)
 
 log = logging.getLogger('tfsc.esign')
 ROLES = ('signer', 'in_person', 'viewer', 'cc')
@@ -82,6 +83,8 @@ LABELS = {
     'bounced': 'Email undeliverable', 'mail_failed': 'Email could not be sent', 'replied': 'Reply received by email', 'portal_session': 'Opened from a TFSC Agreements account',
     'saved': 'Saved to finish later', 'reassigned': 'Assigned to someone else', 'host_session': 'In-person signing started by the host',
     'attachment': 'Attachment uploaded', 'removed': 'Recipient removed', 'downloaded': 'Downloaded the documents', 'printed': 'Printed the documents', 'links_off': 'Recipient links turned off',
+    'reply_handled': 'Client reply marked handled', 'reply_reopened': 'Client reply reopened', 'reply_answered': 'Client reply answered from the portal',
+    'documents_corrected': 'Documents corrected', 'wording_corrected': 'Agreement wording corrected',
     'links_on': 'Recipient links turned back on', 'marked_test': 'Marked as a test envelope', 'marked_real': 'Marked as a real envelope',
     # 5.4 reminders and email delivery
     'mail_uncertain': 'Email accepted by the mail server, delivery not confirmed', 'reminders_off': 'Reminders switched off',
@@ -221,13 +224,19 @@ def verify_chain(rows: list[dict]) -> bool:
 
 
 # ------------------------------------------------------------------ access
-def visible(actor: dict):
-    return and_(sec.scope(actor, envelopes.c.owner_id), sec.company_scope(actor, envelopes.c.entity))
+def visible(actor: dict, right: str = 'view'):
+    return and_(sec.scope(actor, envelopes.c.owner_id, right), sec.company_scope(actor, envelopes.c.entity))
 
 
-def get_envelope(c, actor: dict, envelope_id: str, hosting: bool = False) -> dict:
-    """An envelope the actor may manage; with hosting, also one where they host an in-person signing (view only)."""
-    allowed = visible(actor)
+def may(c, actor: dict, envelope_id: str, right: str) -> bool:
+    """May the person do this to the envelope: their own (or their users'), or anyone's with that team right."""
+    return c.execute(select(envelopes.c.id).where(envelopes.c.id == envelope_id, visible(actor, right))).first() is not None
+
+
+def get_envelope(c, actor: dict, envelope_id: str, hosting: bool = False, right: str = 'send') -> dict:
+    """An envelope the actor may act on (right: send, correct; or view to only look at it); with hosting, also one where
+    they host an in-person signing (view only)."""
+    allowed = visible(actor, right)
     if hosting:
         hosted = select(recipients.c.envelope_id).where(recipients.c.role == 'in_person', recipients.c.host_id == actor['id'])
         allowed = or_(allowed, and_(envelopes.c.id.in_(hosted), sec.company_scope(actor, envelopes.c.entity)))
@@ -326,7 +335,7 @@ def create(c, actor: dict, payload: dict) -> dict:
     import crm_bridge
     contract = None
     if payload.get('contract_id'):
-        contract = c.execute(select(db.contracts).where(db.contracts.c.id == str(payload['contract_id']), sec.scope(actor, db.contracts.c.owner_id),
+        contract = c.execute(select(db.contracts).where(db.contracts.c.id == str(payload['contract_id']), sec.scope(actor, db.contracts.c.owner_id, 'send'),
                                                         sec.company_scope(actor, db.contracts.c.entity))).mappings().first()
         if not contract:
             raise HTTPException(404, 'Contract not found.')
@@ -337,7 +346,7 @@ def create(c, actor: dict, payload: dict) -> dict:
     sec.ensure_company(actor, entity_name)
     client = None
     if client_id:
-        client = c.execute(select(db.clients).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id))).mappings().first()
+        client = c.execute(select(db.clients).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id, 'send'))).mappings().first()
         client_trash.refuse_if_trashed(client)
         if not client:
             raise HTTPException(404, 'Client not found.')
@@ -470,7 +479,7 @@ def save_draft(c, actor: dict, envelope: dict, payload: dict) -> None:
         db.log(c, actor, 'esign.marked_test' if payload['test'] else 'esign.marked_real', envelope['client_id'], {'envelope': envelope['ref'], 'subject': envelope['subject']})
     if 'client_id' in payload and payload['client_id'] != envelope['client_id']:
         client_id = payload['client_id'] or None
-        if client_id and not c.execute(select(db.clients.c.id).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id), db.clients.c.deleted_at.is_(None))).first():
+        if client_id and not c.execute(select(db.clients.c.id).where(db.clients.c.id == client_id, sec.scope(actor, db.clients.c.owner_id, 'send'), db.clients.c.deleted_at.is_(None))).first():
             raise HTTPException(404, 'Client not found.')
         values['client_id'] = client_id
     if 'recipients' in payload:
@@ -1891,6 +1900,13 @@ def detail(c, actor: dict, envelope: dict) -> dict:
         files = [dict(f) for f in c.execute(select(inbound_files.c.id, inbound_files.c.name, inbound_files.c.size, inbound_files.c.scan)
                                             .where(inbound_files.c.inbound_id == m['id'])).mappings()]
         replies.append({k: m[k] for k in ('id', 'kind', 'from_addr', 'subject', 'received', 'snippet')} | {'files': files})
+    import inbox
+    states = inbox.states(c, [m['id'] for m in replies])
+    for m in replies:
+        m['state'] = states.get(m['id'], inbox.EMPTY)
+    removed = [{k: d[k] for k in ('id', 'name', 'reason', 'removed_at')} | {'by': (c.execute(select(db.users.c.name).where(db.users.c.id == d['removed_by'])).scalar() or '')}
+               for d in c.execute(select(removed_documents.c.id, removed_documents.c.name, removed_documents.c.reason, removed_documents.c.removed_at, removed_documents.c.removed_by)
+                                  .where(removed_documents.c.envelope_id == envelope['id']).order_by(removed_documents.c.removed_at)).mappings()]
     owner = user_row(c, envelope['owner_id'])
     client = c.execute(select(db.clients.c.name).where(db.clients.c.id == envelope['client_id'])).scalar() if envelope['client_id'] else ''
     box = mailer.load(c, envelope['entity'])
@@ -1906,7 +1922,9 @@ def detail(c, actor: dict, envelope: dict) -> dict:
         'mails': mails, 'replies': replies, 'entity_short': entity['short'],
         'mailbox': {'ready': mailer.ready(box), 'address': box['address'], 'signer_email': box['signer_email']},
         'can_sign_now': mine['id'] if mine else None, 'can_host': hosting, 'is_owner': envelope['owner_id'] == actor['id'], 'bulk_id': envelope.get('bulk_id'),
-        'hosts': hosts_for(c, envelope['entity']), 'test': bool(envelope.get('test'))}
+        'hosts': hosts_for(c, envelope['entity']), 'test': bool(envelope.get('test')), 'removed_documents': removed,
+        'can': {right: may(c, actor, envelope['id'], right) for right in ('send', 'correct', 'replies')},
+        'wording': [d['id'] for d in docs if d['source'] == 'generated' and d['source_document_id'] and d['agreement'] in ('baa', 'services', 'nda')] if envelope['contract_id'] else []}
 
 
 def waiting_for(actor: dict):
@@ -2063,7 +2081,7 @@ def library_items(c, actor: dict, envelope: dict) -> list[dict]:
     items, seen = [], set()
     rows = c.execute(select(db.documents.c.id, db.documents.c.name, db.documents.c.agreement, db.documents.c.size, db.contracts.c.id.label('contract_id'),
                             db.contracts.c.created, db.contracts.c.entity).join(db.contracts, db.contracts.c.id == db.documents.c.contract_id)
-                     .where(db.contracts.c.client_id == client['id'], db.documents.c.kind == 'pdf', sec.scope(actor, db.contracts.c.owner_id),
+                     .where(db.contracts.c.client_id == client['id'], db.documents.c.kind == 'pdf', sec.scope(actor, db.contracts.c.owner_id, 'send'),
                             sec.company_scope(actor, db.contracts.c.entity)).order_by(db.contracts.c.created.desc()).limit(60)).mappings().all()
     for r in rows:
         latest = (r['agreement'], r['entity']) not in seen
@@ -2089,7 +2107,7 @@ def library_document(c, actor: dict, envelope: dict, source: str, item_id: str) 
         raise HTTPException(400, 'Choose a client for this envelope first.')
     if source == 'generated':
         row = c.execute(select(db.documents, db.contracts.c.client_id, db.contracts.c.entity).join(db.contracts, db.contracts.c.id == db.documents.c.contract_id)
-                        .where(db.documents.c.id == item_id, db.documents.c.kind == 'pdf', sec.scope(actor, db.contracts.c.owner_id),
+                        .where(db.documents.c.id == item_id, db.documents.c.kind == 'pdf', sec.scope(actor, db.contracts.c.owner_id, 'send'),
                                sec.company_scope(actor, db.contracts.c.entity))).mappings().first()
         if not row or row['client_id'] != envelope['client_id']:
             raise HTTPException(404, 'Agreement not found.')
@@ -2152,13 +2170,13 @@ def install(app) -> None:  # noqa: C901  (route table)
         with write_tx() as c:
             a = actor_of(request, c)
             envelope = create(c, a, payload)
-            return detail(c, a, get_envelope(c, a, envelope['id']))
+            return detail(c, a, get_envelope(c, a, envelope['id'], right='view'))
 
     @app.get('/api/esign/envelopes/{envelope_id}')
     def api_detail(envelope_id: str, request: Request):
         with db.engine.begin() as c:
             a = actor_of(request, c)
-            envelope = get_envelope(c, a, envelope_id, hosting=True)
+            envelope = get_envelope(c, a, envelope_id, hosting=True, right='view')
             if envelope['status'] not in ('draft', 'template'):
                 db.log(c, a, 'esign.viewed', envelope['client_id'], {'envelope': envelope['ref'], 'subject': envelope['subject']})
             return detail(c, a, envelope)
@@ -2203,7 +2221,7 @@ def install(app) -> None:  # noqa: C901  (route table)
             values = {'updated': now(), 'version': envelope['version'] + 1} | follow_documents(c, envelope, was_auto)
             c.execute(update(envelopes).where(envelopes.c.id == envelope_id).values(**values))
             db.log(c, a, 'esign.document_added', envelope['client_id'], {'envelope': envelope['ref'], 'document': name})
-            return detail(c, a, get_envelope(c, a, envelope_id)) | {'notice': notice}
+            return detail(c, a, get_envelope(c, a, envelope_id, right='view')) | {'notice': notice}
 
     @app.post('/api/esign/envelopes/{envelope_id}/links')
     def api_links(envelope_id: str, request: Request, payload: dict = Body(...)):
@@ -2219,7 +2237,7 @@ def install(app) -> None:  # noqa: C901  (route table)
                                                                                     version=envelope['version'] + 1))
             record(c, envelope_id, 'links_off' if off else 'links_on', a['name'], ip=ip, ua=ua)
             db.log(c, a, 'esign.links_off' if off else 'esign.links_on', envelope['client_id'], {'envelope': envelope['ref']})
-            return detail(c, a, get_envelope(c, a, envelope_id))
+            return detail(c, a, get_envelope(c, a, envelope_id, right='view'))
 
     @app.post('/api/esign/envelopes/{envelope_id}/draft')
     def api_save(envelope_id: str, request: Request, payload: dict = Body(...)):
@@ -2230,7 +2248,7 @@ def install(app) -> None:  # noqa: C901  (route table)
             if payload.get('version') is not None and payload['version'] != envelope['version']:
                 raise HTTPException(409, 'Someone else changed this envelope. Reload it before saving.')
             save_draft(c, a, envelope, payload)
-            return detail(c, a, get_envelope(c, a, envelope_id))
+            return detail(c, a, get_envelope(c, a, envelope_id, right='view'))
 
     @app.post('/api/esign/envelopes/{envelope_id}/documents')
     def api_upload(envelope_id: str, request: Request, payload: dict = Body(...)):
@@ -2255,7 +2273,7 @@ def install(app) -> None:  # noqa: C901  (route table)
             was_auto = subject_is_auto(c, envelope)
             _, notice = add_upload(c, a, envelope, name, pdf)
             c.execute(update(envelopes).where(envelopes.c.id == envelope_id).values(updated=now(), version=envelope['version'] + 1, **follow_documents(c, envelope, was_auto)))
-            return detail(c, a, get_envelope(c, a, envelope_id)) | {'notice': notice}
+            return detail(c, a, get_envelope(c, a, envelope_id, right='view')) | {'notice': notice}
 
     @app.post('/api/esign/envelopes/{envelope_id}/documents/{document_id}/agreement')
     def api_document_agreement(envelope_id: str, document_id: str, request: Request, payload: dict = Body(...)):
@@ -2277,7 +2295,7 @@ def install(app) -> None:  # noqa: C901  (route table)
                 c.execute(document_facts.insert().values(document_id=document_id, contract_id=None, how='chosen', changes=[], values={}, note='', created=now(), created_by=a['id']))
             c.execute(update(envelopes).where(envelopes.c.id == envelope_id).values(updated=now(), version=envelope['version'] + 1))
             db.log(c, a, 'esign.document_type', envelope['client_id'], {'envelope': envelope['ref'], 'document': doc['name'], 'agreement': choice})
-            return detail(c, a, get_envelope(c, a, envelope_id))
+            return detail(c, a, get_envelope(c, a, envelope_id, right='view'))
 
     @app.post('/api/esign/envelopes/{envelope_id}/documents/{document_id}/remove')
     def api_remove_document(envelope_id: str, document_id: str, request: Request):
@@ -2295,7 +2313,7 @@ def install(app) -> None:  # noqa: C901  (route table)
             for i, d in enumerate(c.execute(select(documents.c.id).where(documents.c.envelope_id == envelope_id).order_by(documents.c.position)).all()):
                 c.execute(update(documents).where(documents.c.id == d[0]).values(position=i))
             c.execute(update(envelopes).where(envelopes.c.id == envelope_id).values(updated=now(), version=envelope['version'] + 1, **follow_documents(c, envelope, was_auto)))
-            return detail(c, a, get_envelope(c, a, envelope_id))
+            return detail(c, a, get_envelope(c, a, envelope_id, right='view'))
 
     def _doc_for_sender(c, a, document_id, light=False):
         # light: without the PDF bodies (a page image comes from the cache; the file is read only when a page is missing)
@@ -2304,7 +2322,7 @@ def install(app) -> None:  # noqa: C901  (route table)
         if not row:
             raise HTTPException(404, 'Document not found.')
         row = dict(row)
-        row['_envelope'] = get_envelope(c, a, row['envelope_id'], hosting=True)
+        row['_envelope'] = get_envelope(c, a, row['envelope_id'], hosting=True, right='view')
         return row
 
     @app.get('/api/esign/documents/{document_id}/page/{page}.png')
@@ -2336,7 +2354,7 @@ def install(app) -> None:  # noqa: C901  (route table)
     def api_certificate(envelope_id: str, request: Request):
         with db.engine.begin() as c:
             a = actor_of(request, c)
-            envelope = get_envelope(c, a, envelope_id)
+            envelope = get_envelope(c, a, envelope_id, right='view')
             if not envelope['certificate']:
                 raise HTTPException(404, 'The certificate is created when the envelope is completed.')
             db.log(c, a, 'esign.certificate_downloaded', envelope['client_id'], {'envelope': envelope['ref']})
@@ -2347,7 +2365,7 @@ def install(app) -> None:  # noqa: C901  (route table)
     def api_combined(envelope_id: str, request: Request):
         with db.engine.begin() as c:
             a = actor_of(request, c)
-            envelope = get_envelope(c, a, envelope_id)
+            envelope = get_envelope(c, a, envelope_id, right='view')
             parts = [bytes(r[0]) for r in c.execute(select(documents.c.final_pdf).where(documents.c.envelope_id == envelope_id).order_by(documents.c.position)) if r[0]]
             if envelope['status'] != 'completed' or not parts:
                 raise HTTPException(404, 'The envelope is not completed yet.')
@@ -2362,7 +2380,7 @@ def install(app) -> None:  # noqa: C901  (route table)
             row = c.execute(select(inbound_files, inbound.c.envelope_id).join(inbound, inbound.c.id == inbound_files.c.inbound_id).where(inbound_files.c.id == file_id)).mappings().first()
             if not row or not row['envelope_id']:
                 raise HTTPException(404, 'Attachment not found.')
-            envelope = get_envelope(c, a, row['envelope_id'])
+            envelope = get_envelope(c, a, row['envelope_id'], right='view')
             db.log(c, a, 'esign.attachment_downloaded', envelope['client_id'], {'envelope': envelope['ref'], 'file': row['name']})
         return Response(bytes(row['body']), media_type='application/octet-stream',
                         headers={'Content-Disposition': 'attachment; filename="' + row['name'].replace('"', '') + '"', 'X-Content-Type-Options': 'nosniff'})
@@ -2371,10 +2389,10 @@ def install(app) -> None:  # noqa: C901  (route table)
         ip, ua = _actor_info(request)
         with write_tx() as c:
             a = actor_of(request, c)
-            get_envelope(c, a, envelope_id)
+            get_envelope(c, a, envelope_id, right='correct' if fn in (void, correct) else 'send')
             envelope = lock(c, envelope_id)
             result = fn(c, a, envelope, *args, ip, ua) if fn in (send, void, correct) else fn(c, a, envelope, *args)
-            return {'ok': True, 'result': result, 'envelope': detail(c, a, get_envelope(c, a, envelope_id))}
+            return {'ok': True, 'result': result, 'envelope': detail(c, a, get_envelope(c, a, envelope_id, right='view'))}
 
     @app.post('/api/esign/envelopes/{envelope_id}/send')
     def api_send(envelope_id: str, request: Request):
@@ -2396,7 +2414,7 @@ def install(app) -> None:  # noqa: C901  (route table)
     def api_delete(envelope_id: str, request: Request):
         with write_tx() as c:
             a = actor_of(request, c)
-            get_envelope(c, a, envelope_id)
+            get_envelope(c, a, envelope_id, right='correct')
             envelope = lock(c, envelope_id)
             delete_draft(c, envelope)
             db.log(c, a, 'esign.deleted', envelope['client_id'], {'envelope': envelope['ref'], 'template': envelope['status'] == 'template'})
@@ -2406,16 +2424,16 @@ def install(app) -> None:  # noqa: C901  (route table)
     def api_copy(envelope_id: str, request: Request, payload: dict = Body(default={})):
         with write_tx() as c:
             a = actor_of(request, c)
-            source = get_envelope(c, a, envelope_id)
+            source = get_envelope(c, a, envelope_id, right='view')
             template_name = clean(payload.get('template_name'), 'Template name', 150) or None
             client_id = payload.get('client_id') or None
-            if client_id and not c.execute(select(db.clients.c.id).where(db.clients.c.id == client_id, sec.scope(a, db.clients.c.owner_id), db.clients.c.deleted_at.is_(None))).first():
+            if client_id and not c.execute(select(db.clients.c.id).where(db.clients.c.id == client_id, sec.scope(a, db.clients.c.owner_id, 'send'), db.clients.c.deleted_at.is_(None))).first():
                 raise HTTPException(404, 'Client not found.')
             target = copy(c, a, source, as_template=template_name, client_id=client_id if source['status'] == 'template' else None,
                           keep_people=payload.get('keep_people') if isinstance(payload.get('keep_people'), list) else payload.get('keep_people') is True)
             db.log(c, a, 'esign.template_saved' if template_name else 'esign.copied', target['client_id'],
                    {'envelope': source['ref'], 'new': target['ref'], 'template': template_name or ''})
-            return detail(c, a, get_envelope(c, a, target['id']))
+            return detail(c, a, get_envelope(c, a, target['id'], right='view'))
 
     @app.post('/api/esign/envelopes/{envelope_id}/sign-now')
     def api_sign_now(envelope_id: str, request: Request):

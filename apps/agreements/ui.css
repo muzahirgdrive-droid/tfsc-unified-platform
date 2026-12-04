@@ -1157,3 +1157,18 @@ dialog.portal-dialog .dialog-form{display:flex;flex-direction:column;flex:1 1 au
 dialog.portal-dialog .dialog-form>.dialog-footer{flex:none;position:relative;box-shadow:0 -1px 0 var(--line,#e3e9ee)}
 .dialog-footer-actions{display:flex;gap:10px;align-items:center}
 @media(max-width:520px){dialog.portal-dialog[open]{max-height:calc(100dvh - 12px)}.dialog-footer-actions{width:100%}.dialog-footer-actions .button{flex:1}}
+/* 5.6: team access to agreements (Create user / Edit user, Users list) */
+.team-access{margin:4px 0 18px;padding-top:14px;border-top:1px solid var(--line)}
+.team-switch{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line-2);border-radius:var(--radius-sm);background:var(--surface-2);cursor:pointer}
+.team-switch input{margin-top:3px;width:18px;height:18px;flex:none}
+.team-switch strong{display:block;font-size:13px;color:var(--ink)}
+.team-switch small{display:block;font-size:12px;color:var(--ink-3);line-height:1.5;margin-top:2px}
+.team-rights{display:grid;gap:2px;margin:8px 0 6px 6px;padding-left:20px;border-left:2px solid var(--primary-line)}
+.team-rights.is-off{opacity:.5}
+.team-right{display:flex;gap:10px;align-items:flex-start;padding:7px 4px;font-size:12px}
+.team-right input{margin-top:2px;flex:none}
+.team-right strong{display:block;font-size:12.5px;color:var(--ink);font-weight:600}
+.team-right small{display:block;color:var(--ink-3);font-size:11.5px;line-height:1.45}
+.team-cell{display:flex;flex-direction:column;gap:3px;align-items:flex-start}
+.team-cell small{color:var(--ink-3);font-size:11px}
+.page-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}

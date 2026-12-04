@@ -21,9 +21,32 @@ def verify_absent(password):
     global _DUMMY
     if _DUMMY is None:_DUMMY=hasher.hash(secrets.token_urlsafe(24))
     verify(_DUMMY,password);return False
-def public(user):return {k:user[k] for k in ('id','email','name','role','admin_id','companies','active','reset_required')}|{'services':user.get('services'),'custom_services':bool(user.get('custom_services'))}
-def scope(actor,column):
-    if actor['role']=='super_admin':return True
+def public(user):return {k:user[k] for k in ('id','email','name','role','admin_id','companies','active','reset_required')}|{'services':user.get('services'),'custom_services':bool(user.get('custom_services')),'team_access':team_rights(user)}
+# Team access to agreements (release 5.6). Off, a person sees their own work (an Admin also their users'), as before. On,
+# they see everyone's clients, agreements, envelopes and replies in the companies they may use, and may act on them as the
+# ticked rights allow. Their own work is never limited by these rights.
+RIGHTS=('view','create','send','replies','correct')
+RIGHT_LABELS={'view':'See every client, agreement and envelope','create':'Create agreements for any client',
+              'send':'Send, remind and follow up on any envelope','replies':'Read and answer any client reply',
+              'correct':"Correct, resend or void anyone's envelope"}
+def team_rights(user):
+    """The person's team rights as {right: bool}; all False when team access is off (Super Admins see everything anyway)."""
+    raw=user.get('team_access') if isinstance(user,dict) else None
+    raw=raw if isinstance(raw,dict) else {}
+    on=raw.get('view') is True
+    return {r:on and raw.get(r) is True for r in RIGHTS}
+def clean_team_access(raw):
+    """What a Create/Edit user form sent, as stored: None (off) or every right as true/false."""
+    if raw in (None,False,{}):return None
+    if not isinstance(raw,dict):raise HTTPException(400,'Team access must list the rights that are switched on.')
+    if raw.get('view') is not True:return None
+    return {r:raw.get(r) is True for r in RIGHTS}
+def team(actor,right='view'):
+    return actor.get('role')!='super_admin' and team_rights(actor)[right]
+def scope(actor,column,right='view'):
+    """Rows of these owners. right: what the person is about to do with someone else's row (view, create, send, replies,
+    correct); with team access and that right they reach every owner's rows."""
+    if actor['role']=='super_admin' or team(actor,right):return True
     if actor['role']=='admin':return column.in_(select(db.users.c.id).where(or_(db.users.c.id==actor['id'],db.users.c.admin_id==actor['id'])))
     return column==actor['id']
 def company_scope(actor,column):

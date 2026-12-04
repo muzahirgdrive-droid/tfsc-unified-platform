@@ -19,7 +19,10 @@ users=Table('users',meta,
     Column('companies',JSON,nullable=False),Column('active',Boolean,nullable=False,default=True),
     Column('reset_required',Boolean,nullable=False,default=False),Column('created',Float,nullable=False),
     Column('services',JSON,nullable=True),  # allowed service ids; NULL/empty: every service the company offers
-    Column('custom_services',Boolean,nullable=True))  # a person limited to certain services may add a custom one only when this is set
+    Column('custom_services',Boolean,nullable=True),  # a person limited to certain services may add a custom one only when this is set
+    # Team access to agreements (release 5.6): NULL or {"view": false} is off (the person sees their own work, as before);
+    # {"view": true, "create": .., "send": .., "replies": .., "correct": ..} lets them see and act on everyone's (security.py).
+    Column('team_access',JSON,nullable=True))
 sessions=Table('sessions',meta,Column('token',String(64),primary_key=True),
     Column('user_id',String(32),ForeignKey('users.id'),nullable=False,index=True),
     Column('csrf',String(64),nullable=False),Column('expires',Float,nullable=False,index=True),

@@ -252,15 +252,15 @@ def config(request:Request):
     return dict(catalog=permit(catalog_admin.catalog(stored_catalog)),pricing_models=models,doc_types=types,defaults=legacy.DEFAULTS,states=sorted(legacy.STATES),entities=entities,output_root=str(db.OUTPUT),version=VERSION,
         user=sec.public(a),local=db.LOCAL,can_manage_signatures=a['role']=='super_admin',crm=bool(os.getenv('TFSC_CRM_URL')),workspace=workspace)
 
-def client_allowed(c,a,id):
-    row=c.execute(select(db.clients).where(db.clients.c.id==id,sec.scope(a,db.clients.c.owner_id))).mappings().first()
+def client_allowed(c,a,id,right='view'):
+    row=c.execute(select(db.clients).where(db.clients.c.id==id,sec.scope(a,db.clients.c.owner_id,right))).mappings().first()
     if not row:raise HTTPException(404,'Client not found.')
     client_trash.refuse_if_trashed(row)
     return row
 def save_draft(c,a,data,generating=False):
     # Test agreements: a client first saved by a test run is a test client; a real generation makes it a real client.
     if data.get('id'):
-        row=client_allowed(c,a,data['id']);id=row['id'];owner=row['owner_id']
+        row=client_allowed(c,a,data['id'],'create');id=row['id'];owner=row['owner_id']
     else:
         # a client the person can already see (their team's included) is reused, never created a second time
         found=clients.visible_client(c,a,data['client_name'])
@@ -500,11 +500,36 @@ def create_user(payload:dict,request:Request):
         password=secrets.token_urlsafe(15)
         import company_admin
         services=company_admin.clean_user_services(payload.get('services')) if 'services' in payload else None
-        row=dict(id=db.uid(),email=valid_email(payload.get('email')),name=legacy.clean(payload.get('name'),'Name',True,150,typography=False),password=sec.password_hash(password),role=role,admin_id=admin_id,companies=list(dict.fromkeys(companies)),active=True,reset_required=True,created=time.time(),services=services,custom_services=payload.get('custom_services') is True)
+        team=granted_team_access(a,payload.get('team_access'),role)
+        row=dict(id=db.uid(),email=valid_email(payload.get('email')),name=legacy.clean(payload.get('name'),'Name',True,150,typography=False),password=sec.password_hash(password),role=role,admin_id=admin_id,companies=list(dict.fromkeys(companies)),active=True,reset_required=True,created=time.time(),services=services,custom_services=payload.get('custom_services') is True,team_access=team)
         try:c.execute(db.users.insert().values(**row))
         except IntegrityError:raise HTTPException(409,'An account with this email already exists.')
-        db.log(c,a,'user.created',detail={'user_id':row['id'],'role':role,'companies':companies,'admin_id':admin_id})
+        db.log(c,a,'user.created',detail={'user_id':row['id'],'role':role,'companies':companies,'admin_id':admin_id,'team_access':sec.team_rights(row)})
         return {'user':sec.public(row),'temporary_password':password}
+def granted_team_access(a,raw,role,current=None):
+    """Team access as stored, checked against who grants it: a Super Admin may grant any right, an Admin only rights they
+    hold themselves (they cannot give their users more than they have). Super Admins see everything anyway."""
+    if role=='super_admin':return None
+    team=sec.clean_team_access(raw)
+    if team and a['role']!='super_admin':
+        mine=sec.team_rights(a)
+        had=sec.team_rights(current or {})
+        extra=[sec.RIGHT_LABELS[r] for r,on in team.items() if on and not mine[r] and not had[r]]
+        if extra:raise HTTPException(403,'You can only give rights you have yourself. Not yours: '+'; '.join(extra)+'.')
+    return team
+@app.post('/api/users/team-access')
+def team_access_for_everyone(payload:dict,request:Request):
+    """Super Admin: the same team access for every active Admin and User at once (Users & permissions › Team access for everyone)."""
+    with db.engine.begin() as c:
+        a=sec.get_actor(request,c)
+        if a['role']!='super_admin':raise HTTPException(403,'Only a Super Admin can change team access for everyone.')
+        team=sec.clean_team_access(payload.get('team_access'))
+        rows=c.execute(select(db.users.c.id,db.users.c.team_access).where(db.users.c.role.in_(('admin','user')),db.users.c.active==True)).mappings().all()
+        changed=[r['id'] for r in rows if sec.team_rights(r)!=sec.team_rights({'team_access':team})]
+        if changed:
+            c.execute(db.users.update().where(db.users.c.id.in_(changed)).values(team_access=team))
+        db.log(c,a,'user.team_access_everyone',detail={'after':sec.team_rights({'team_access':team}),'users':len(changed)})
+        return {'ok':True,'changed':len(changed)}
 @app.post('/api/users/{id}')
 def update_user(id:str,payload:dict,request:Request):
     with db.engine.begin() as c:
@@ -542,6 +567,10 @@ def update_user(id:str,payload:dict,request:Request):
             import company_admin
             values['services']=company_admin.clean_user_services(payload['services'])
         if 'custom_services' in payload:values['custom_services']=payload['custom_services'] is True
+        if 'team_access' in payload:
+            values['team_access']=granted_team_access(a,payload['team_access'],target['role'],dict(target))
+            if sec.team_rights({'team_access':values['team_access']})==sec.team_rights(target):del values['team_access']
+            else:db.log(c,a,'user.team_access_changed',detail={'user_id':id,'name':target['name'],'before':sec.team_rights(target),'after':sec.team_rights({'team_access':values['team_access']})})
         if payload.get('reset_password'):
             temporary=secrets.token_urlsafe(15);values.update(password=sec.password_hash(temporary),reset_required=True)
         if not values:raise HTTPException(400,'No changes supplied.')
@@ -600,7 +629,9 @@ import integration_v1
 integration_v1.install(app)   # read-only feed for OCS (/api/integration/v1, release 5.3)
 import reminders
 reminders.install(app)        # reminder rules, do-not-remind list, Reminder centre, signer stop link (release 5.4)
-PUBLIC={'styles.css','tfsc.css','portal.css','ui.css','marks.css','house.css','login.js','sign.js','sign.css','verify.js','verify.css','resilient.js','session.js'}
+import inbox
+inbox.install(app)            # client replies inbox: read, answer, mark handled (release 5.6)
+PUBLIC={'styles.css','tfsc.css','portal.css','ui.css','marks.css','login.js','sign.js','sign.css','verify.js','verify.css','resilient.js','session.js'}
 PRIVATE={'reminders.js','integrations.js','catalog.js','followups.js','app.js','format_guard.js','studio.js','portal.js','reviews.js','esign.js','esign.css','clients.js','clients.css','home.js','reports.js','admin.js','records.js','records.css'}
 @app.get('/{name}')
 def static_file(name:str,request:Request,v:str=''):
@@ -608,7 +639,7 @@ def static_file(name:str,request:Request,v:str=''):
     # served without a database round trip and cached by the browser under the release fingerprint.
     if name not in PRIVATE and name not in PUBLIC:return not_found(request)
     return FileResponse(db.APP/name,headers={'Cache-Control':static_assets.cache_header(v)})
-ASSETS=re.compile(r'tfsc-logo\.png|brand/(scribe|ehs|24-7)\.png|fonts/(Poppins-Regular\.ttf|Poppins-SemiBold\.ttf|Inter-var\.woff2|Outfit-[47]00\.woff2|sig-[a-z]+\.ttf)')
+ASSETS=re.compile(r'tfsc-logo\.png|brand/(scribe|ehs|24-7)\.png|fonts/(Poppins-Regular\.ttf|Poppins-SemiBold\.ttf|Inter-var\.woff2|sig-[a-z]+\.ttf)')
 @app.get('/assets/{name:path}')
 def asset(name:str):
     # Logos and fonts only (signature styles, the interface typeface); never the letterhead templates.

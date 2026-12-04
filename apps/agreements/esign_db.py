@@ -380,3 +380,80 @@ client_import_files = Table(
     Column('body', LargeBinary, nullable=False),
     Column('created', Float, nullable=False),
 )
+
+# ------------------------------------------------------------------ release 5.6: team inbox, corrections, clause library
+# What the team did with a client's email reply (mail_inbound kind 'reply'): marked handled, and answers sent from the portal.
+inbound_state = Table(
+    'mail_inbound_state', meta,
+    Column('inbound_id', String(32), primary_key=True),       # mail_inbound.id
+    Column('handled_at', Float, nullable=True),
+    Column('handled_by', String(32), nullable=True),
+    Column('answers', JSON, nullable=False),                  # [{at, by, by_name, text, outbox_id}]
+    Column('updated', Float, nullable=False),
+)
+
+# A document taken out of an envelope that was already sent (Correct › documents or wording): kept here, never thrown away,
+# with who took it out, when and why (removed, replaced by another file, or replaced by a corrected revision).
+removed_documents = Table(
+    'esign_removed_documents', meta,
+    Column('id', String(32), primary_key=True),               # the document's own id while it was in the envelope
+    Column('envelope_id', String(32), ForeignKey('esign_envelopes.id'), nullable=False, index=True),
+    Column('name', String(200), nullable=False),
+    Column('source', String(20), nullable=False),
+    Column('source_document_id', String(32), nullable=True),
+    Column('agreement', String(20), nullable=True),
+    Column('pdf', LargeBinary, nullable=False),
+    Column('sha256', String(64), nullable=False),
+    Column('pages', Integer, nullable=False),
+    Column('reason', String(20), nullable=False),             # removed | replaced | revised
+    Column('replaced_by', String(32), nullable=True),          # the document that took its place
+    Column('removed_at', Float, nullable=False),
+    Column('removed_by', String(32), nullable=True),
+)
+
+# The company's clause library: wording that replaces a standard clause in every new agreement of that type. Each save is a
+# new version (never overwritten); the latest version of a clause is the one in use. text NULL: back to the standard wording.
+clause_library = Table(
+    'clause_library', meta,
+    Column('id', String(32), primary_key=True),
+    Column('entity', String(100), nullable=False),
+    Column('doc_type', String(20), nullable=False),            # baa | services | nda
+    Column('clause_key', String(300), nullable=False),
+    Column('heading', String(300), nullable=False),
+    Column('version', Integer, nullable=False),
+    Column('text', Text, nullable=True),
+    Column('locked', Boolean, nullable=False),                 # a correction cannot change this clause (Super Admin can)
+    Column('note', String(300), nullable=False),
+    Column('created', Float, nullable=False),
+    Column('created_by', String(32), nullable=True),
+    UniqueConstraint('entity', 'doc_type', 'clause_key', 'version', name='uq_clause_library_version'),
+)
+Index('ix_clause_library_lookup', clause_library.c.entity, clause_library.c.doc_type)
+
+# A generated agreement corrected after it was made (Correct › wording): what it was before each correction, with its files.
+contract_revisions = Table(
+    'contract_revisions', meta,
+    Column('id', String(32), primary_key=True),
+    Column('contract_id', String(64), ForeignKey('contracts.id'), nullable=False, index=True),
+    Column('revision', Integer, nullable=False),               # the revision these were (1: as first generated)
+    Column('payload', JSON, nullable=False),
+    Column('reason', Text, nullable=False),
+    Column('changes', JSON, nullable=False),                   # {details: [...], clauses: [...]}
+    Column('envelope_id', String(32), nullable=True),
+    Column('created', Float, nullable=False),
+    Column('created_by', String(32), nullable=True),
+    UniqueConstraint('contract_id', 'revision', name='uq_contract_revisions'),
+)
+document_archive = Table(
+    'document_archive', meta,
+    Column('id', String(32), primary_key=True),
+    Column('revision_id', String(32), ForeignKey('contract_revisions.id'), nullable=False, index=True),
+    Column('document_id', String(32), nullable=False),         # documents.id (the row now holds the corrected file)
+    Column('name', String(200), nullable=False),
+    Column('kind', String(20), nullable=False),
+    Column('agreement', String(20), nullable=False),
+    Column('path', Text, nullable=False),
+    Column('sha256', String(64), nullable=False),
+    Column('size', Integer, nullable=False),
+    Column('body', LargeBinary, nullable=False),
+)

@@ -964,6 +964,11 @@ def compose(kind: str, ctx: dict) -> tuple[str, str, str]:
             body += _paragraphs(ctx['message'])
         if ctx.get('note'):
             body += f'<p style="margin:0 0 12px 0;padding:10px 12px;background:#F2F6FC;border-left:3px solid {entity["color"]};"><strong>Note for you:</strong><br>{esc(ctx["note"]).replace(chr(10), "<br>")}</p>'
+        if kind == 'corrected' and ctx.get('correction'):
+            body += (f'<p style="margin:0 0 12px 0;padding:10px 12px;background:#FFF8E8;border-left:3px solid #B76E00;"><strong>What changed:</strong><br>'
+                     f'{esc(ctx["correction"]).replace(chr(10), "<br>")}</p>')
+            if ctx.get('sign_again'):
+                body += '<p style="margin:0 0 12px 0;"><strong>Your earlier signature no longer applies to the corrected documents.</strong> Please review them and sign again.</p>'
         if docs:
             body += _doc_rows(entity, docs)
         if ctx.get('access_code'):
@@ -975,6 +980,10 @@ def compose(kind: str, ctx: dict) -> tuple[str, str, str]:
             lines += ['', ctx['message']]
         if ctx.get('note'):
             lines += ['', 'Note for you: ' + ctx['note']]
+        if kind == 'corrected' and ctx.get('correction'):
+            lines += ['', 'What changed: ' + ctx['correction']]
+            if ctx.get('sign_again'):
+                lines += ['Your earlier signature no longer applies to the corrected documents. Please review them and sign again.']
         if docs:
             lines += ['', 'Documents:'] + [f'- {d}' for d in docs]
         if ctx.get('access_code'):
@@ -1031,6 +1040,18 @@ def compose(kind: str, ctx: dict) -> tuple[str, str, str]:
         lines = [headline, '', f'You are the host for {ctx["actor"]} on envelope {ctx["ref"]}: "{ctx["subject"]}".',
                  'When you are together, sign in to TFSC Agreements, open the envelope and select Start in-person signing. Then hand your device to the signer.',
                  '', f"Open: {ctx['url']}"]
+    elif kind == 'answer':
+        # A person of the team answering a client's email reply from the portal (the replies inbox, release 5.6).
+        subject = subject if subject.lower().startswith('re:') else 'Re: ' + subject
+        headline = f'A reply from {sender}'
+        body = f'<p style="margin:0 0 12px 0;">Hello <strong>{esc(ctx["recipient_name"])}</strong>,</p>' + _paragraphs(ctx['message'])
+        body += f'<p style="margin:14px 0 0 0;color:#5B6475;">{esc(ctx.get("by_name", ""))}<br>{esc(sender)}</p>'
+        if ctx.get('quoted'):
+            body += (f'<p style="margin:16px 0 0 0;padding:10px 12px;border-left:3px solid #D5DCE6;color:#5B6475;font-size:13px;">'
+                     f'{esc(ctx.get("quoted_from", ""))} wrote:<br>{esc(ctx["quoted"]).replace(chr(10), "<br>")}</p>')
+        lines = [f"Hello {ctx['recipient_name']},", '', ctx['message'], '', ctx.get('by_name', ''), sender]
+        if ctx.get('quoted'):
+            lines += ['', f"{ctx.get('quoted_from', '')} wrote:"] + ['> ' + x for x in ctx['quoted'].splitlines()]
     elif kind == 'removed':
         subject = 'No longer needed: ' + subject
         headline = f'{sender} removed you from these documents.'

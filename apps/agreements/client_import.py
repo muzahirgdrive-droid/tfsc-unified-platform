@@ -286,7 +286,7 @@ def defaults_of(actor: dict, session: dict) -> dict:
 def client_index(c, actor: dict) -> dict:
     rows = [dict(r) for r in c.execute(select(db.clients.c.id, db.clients.c.client_number, db.clients.c.name, db.clients.c.address, db.clients.c.profile,
                                               db.clients.c.test, db.clients.c.draft['entity'].as_string().label('draft_entity'))
-                                       .where(sec.scope(actor, db.clients.c.owner_id), db.clients.c.deleted_at.is_(None))).mappings()]
+                                       .where(sec.scope(actor, db.clients.c.owner_id, 'create'), db.clients.c.deleted_at.is_(None))).mappings()]
     by_key: dict[str, list] = {}
     for r in rows:
         r['key'] = name_key(r['name'])
@@ -299,7 +299,7 @@ def client_index(c, actor: dict) -> dict:
         for sha, cid, number in c.execute(select(client_files.c.sha256, client_files.c.client_id, db.clients.c.client_number)
                                           .join(client_agreements, client_agreements.c.file_id == client_files.c.id)
                                           .join(db.clients, db.clients.c.id == client_files.c.client_id)
-                                          .where(sec.scope(actor, db.clients.c.owner_id))).all():
+                                          .where(sec.scope(actor, db.clients.c.owner_id, 'create'))).all():
             known[sha] = (cid, number)
     return {'rows': rows, 'by_id': {r['id']: r for r in rows}, 'by_number': {r['client_number']: r for r in rows if r['client_number']},
             'by_key': by_key, 'refs': refs, 'known': known}
@@ -814,11 +814,11 @@ def install(app) -> None:
                 elif payload.get('skip') is True:
                     choices['items'][key] = {'skip': True}
                 elif payload.get('client_id'):
-                    client_profiles.client_for(c, a, str(payload['client_id']))
+                    client_profiles.client_for(c, a, str(payload['client_id']), 'create')
                     choices['items'][key] = {'client_id': str(payload['client_id'])}
                 elif payload.get('client_number'):
                     num = (client_numbers.search_terms(str(payload['client_number'])) or [''])[0]
-                    row = c.execute(select(db.clients.c.id).where(db.clients.c.client_number == num, sec.scope(a, db.clients.c.owner_id))).first()
+                    row = c.execute(select(db.clients.c.id).where(db.clients.c.client_number == num, sec.scope(a, db.clients.c.owner_id, 'create'))).first()
                     if not row:
                         raise HTTPException(404, 'No client with that number.')
                     choices['items'][key] = {'client_id': row[0]}

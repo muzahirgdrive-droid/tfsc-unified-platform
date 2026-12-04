@@ -541,9 +541,9 @@ def run(t: float | None = None) -> int:
 
 
 # ------------------------------------------------------------------ actions on one person
-def _envelope_for(c, actor: dict, envelope_id: str) -> dict:
+def _envelope_for(c, actor: dict, envelope_id: str, right: str = 'send') -> dict:
     import esign
-    return esign.get_envelope(c, actor, envelope_id)
+    return esign.get_envelope(c, actor, envelope_id, right=right)
 
 
 def _recipient(c, envelope: dict, recipient_id: str) -> dict:
@@ -940,7 +940,7 @@ def install(app) -> None:
     def api_envelope(envelope_id: str, request: Request):
         with db.engine.connect() as c:
             a = actor_of(request, c)
-            e = _envelope_for(c, a, envelope_id)
+            e = _envelope_for(c, a, envelope_id, 'view')
             return envelope_view(c, a, e, time.time())
 
     @app.post('/api/reminders/envelopes/{envelope_id}')
