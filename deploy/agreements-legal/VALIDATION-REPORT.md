@@ -1,89 +1,79 @@
-# Validation report: package 5.4.0-legal.2 (TFSC Agreements 5.4.0) for legal.24-7consultancy.cloud
+# Validation report: package 5.6.0-legal.1 (TFSC Agreements 5.6.0) for legal.24-7consultancy.cloud
 
-**Nothing here was run on your VPS.** Every result below comes from a sandbox: Linux, Docker Engine 29.9.3, Docker
-Compose **v5.6.0** (the official release binary, SHA-256 checked against the release's checksum list), Chromium. The sandbox
-contains a simulated production built from the facts you gave. A sandbox result is evidence, not production validation.
-Section 3 lists what only your VPS can confirm.
+**Nothing here was run on your VPS.** Every result below comes from a sandbox: Linux, Docker Engine, Docker Compose
+**v5.6.0** (the official release binary), Chromium. The sandbox contains a simulated production built from the facts you
+gave (the same simulation used for package 5.4.0-legal.2). A sandbox result is evidence, not production validation.
+Section 4 lists what only your VPS can confirm.
 
 ## 1. The simulated production (sandbox)
 
-Built from your facts of the second review:
-- **Containers:** project `tfsc-agreements-legal`; `legal-agreements` and `agreements-worker` on
-  `tfsc-agreements:20261117-32267ca` (the 5.3 build), also tagged `tfsc-agreements:rollback-20261125`. Web has **no
-  published host port**.
-- **Networks:** web is on `alphabridge_edge` with alias `tfsc-agreements-legal`, behind a **separate** Caddy container
-  that proxies to that alias.
-- **Database:** PostgreSQL 16 (`tfsc-postgres:16`) with database `tfsc` and **no `crm` database**; superuser and
-  application user `crm`; `max_connections=100`, `shared_buffers=256MB`, `effective_cache_size=4GB`, `archive_mode=on`;
-  revision `0014_integration_feed`.
-- **Other services:** backup on `tfsc-postgres:20261110-c803dc9`, ClamAV `clamav/clamav:1.4.6`.
-- **Volumes:** the 7 volumes with the production names.
-- **Settings:** `DB_POOL_SIZE=5` on web and worker, `DB_POOL_OVERFLOW` not set. Some upstream variables are absent, and
-  one extra variable is present (`TFSC_MAIL_PRIVATE_HOSTS`, needed for the sandbox's test mail server).
-- **OCS:** a simulated OCS API with `OCS_AGREEMENTS_URL=http://tfsc-agreements-legal:8000/api/integration/v1`, **not** on
-  `tfsc-link`; and no `tfsc-link` network at the start.
-- **Data:** fictional users, clients, contracts, generated documents, a past agreement with its file, two envelopes
-  (one completed with a signature, one out for signature), an OCS token.
+- Project `tfsc-agreements-legal`; `legal-agreements` and `agreements-worker`; web with **no published host port**, on
+  `alphabridge_edge` with alias `tfsc-agreements-legal` behind a separate Caddy container.
+- PostgreSQL 16 (`tfsc-postgres:16`), database `tfsc`, no `crm` database, user `crm`, production settings; backup and
+  ClamAV containers; the 7 volumes with the production names; `DB_POOL_SIZE=5` on web and worker.
+- A simulated OCS API reading `http://tfsc-agreements-legal:8000/api/integration/v1` with a token.
+- Fictional data: a Super Admin, a mailbox, two clients, a completed envelope (BAA and Services Agreement, fee option B
+  chosen, signatures), a BAA envelope **out for signature** with its signing link already emailed, a contact, a client
+  file, a past agreement, an OCS token.
 
 Only `PROD_DIR` and the two image IDs in `prod.conf` were set to the sandbox's values (the sandbox's 5.3 build has a
-different ID than yours).
+different ID than yours). Nothing else in the package was changed.
 
-Differences from your server that the sandbox cannot remove:
-- the backup container's own loop was idle, because its scheduled backups need the `crm` maintenance database, which
-  the sandbox deliberately lacked;
-- the build went through the sandbox's HTTPS proxy;
-- the Caddy was plain HTTP.
+## 2. Rehearsal 1: production on 5.4 (package 5.4.0-legal.2 installed), then 5.6
 
-## 2. Results (sandbox)
+| # | Step | Result |
+|---|---|---|
+| 1 | 5.3 at `0014` with data; the earlier package 5.4.0-legal.2 installed exactly as delivered | 5.4.0 running, `0014 → 0015`; OCS checker 39 passed, 0 failed |
+| 2 | **A 5.6 build that cannot start** (sandbox-made fault), `agreements.sh update` | the running 5.4 image was kept as `tfsc-agreements:rollback-20261204-41a3a5fd6d5a` by itself (no `prod.conf` edit); migrations `0015 → 0017` applied; the start-up error was recognised; **back on 5.4 automatically**; 5.4 runs on `0017` ("newer than this release; starting without migrating"); every business row and file identical |
+| 3 | The 5.6 package: `validate-release.sh` | RELEASE CHECK PASSED (30 passed, 0 failed) |
+| 4 | `agreements.sh preflight` | PREFLIGHT PASSED: revision accepted, environment identical (23 web / 28 worker variables, values compared not shown), no host port, `DB_POOL_SIZE` 5 → 5, Caddy path 200 |
+| 5 | `agreements.sh update` | **24 s**; encrypted copy verified (53 tables with data); web 5.6.0 healthy, Caddy path, OCS network, worker heartbeats |
+| 6 | New containers | environment identical, `DB_POOL_SIZE` 5 → 5, `DB_POOL_OVERFLOW` still unset, no host port, 2 web processes, same networks and mounts |
+| 7 | PostgreSQL, backup, ClamAV, volumes, images | same containers, same start times, no restart; 7 volumes unchanged; **no image removed or untagged**; only web, worker, the one-off migration container and short-lived probes created; no volume or network created or removed |
+| 8 | **Existing data** | users, clients, contracts, documents, past agreements, client files, envelopes, recipients, signatures, fields, events, audit log, every file in `/contracts` and `/data`: **identical** (row by row hashes); no user has team access after the update |
+| 9 | OCS | feed checker with the token from before: 39 passed, 0 failed; the signing link emailed before the update still opened |
+| 10 | 5.6 features | a new Admin with team access (existing users unchanged); clause library listed; **correction** of the envelope out for signature (new address, one BAA clause reworded) in 3.6 s: the old link answered 404, a new email arrived, signed with the new link, envelope completed; the earlier version kept and downloadable; OCS checker still 39/0 |
+| 11 | `agreements.sh rollback` | back on exactly the 5.4 image (same ID) with the original environment; 5.4 lists both envelopes, including the corrected one; OCS checker 43 passed, 0 failed |
+| 12 | `agreements.sh update` again from the same folder | 23 s, 5.6.0 healthy; rollback target unchanged (5.4); PostgreSQL, backup, ClamAV and volumes untouched through the whole sequence; OCS checker 43/0 |
 
-| # | Requirement | What was run | Result |
-|---|---|---|---|
-| 1 | Shell syntax, ShellCheck | `bash -n`/`sh -n` on every script; ShellCheck 0.11.0 (severity warning) on `agreements.sh` and `validate-release.sh`; the repository's `ruff check .` | pass, 0 findings |
-| 2 | Compose files with v5.6.0 | `docker compose config -q` and `config --format json` of the production compose (placeholder `.env`) and of the upstream compose; the production compose refuses to run without `agreements.sh` | pass |
-| 3 | Health check without a published port | preflight, update, both rollbacks and status asked the version **inside** the web container (`docker exec`), and probed Caddy's path on `alphabridge_edge`; web had no host port before or after | pass |
-| 4 | Database preflight on `tfsc` as `crm` | `pg_isready -d tfsc`, `select 1` and `SHOW` on `tfsc` as `crm`, revision `0014_integration_feed`; no `crm` database existed | pass |
-| 5 | Pool settings kept | new containers: environment identical to the old ones (23 web, 28 worker variables; values compared, not shown); `DB_POOL_SIZE` 5 → 5 on both; `DB_POOL_OVERFLOW` still unset (checked inside the process); web processes 2 → 2; maximum connections 2×(5+5) + 5×(5+5) = 70, unchanged | pass |
-| 6 | Web and worker upgrade | `agreements.sh update` (16.5 s with the build cached): encrypted copy verified (45 tables with data), build, migration 0014 → 0015, switch, web 5.4.0 healthy, Caddy path, worker heartbeats | pass |
-| 7 | Automatic rollback, no downgrade | broken release, **from revision 0014**: migration applied, start-up error recognised after about 1 minute, back to `tfsc-agreements:rollback-20261125` with the same settings, 5.3 running on 0015 ("newer than this release; starting without migrating"); no downgrade. Repeated once from 0015 | pass |
-| 8 | PostgreSQL, backup, ClamAV unchanged | same container IDs, start times and restart counts before and after every update, rollback and the OCS change; Docker events: only web, worker, the one-off migration container and short-lived probe containers created or removed | pass |
-| 9 | Caddy through `alphabridge_edge` | probe inside `alphabridge_edge`: 200; the separate Caddy served 5.4.0, then 5.3.0 after rollback | pass |
-| 10 | OCS through `tfsc-link` once attached | before: the OCS API could not resolve `tfsc-agreements-legal`. After the change in OCS-TFSC-LINK.md (OCS compose: `default` + `tfsc-link`; `up -d --no-deps ocs-api`): 401 without a token, 200 with it; still 401 after the Legal rollback; the Legal containers were not touched by the OCS change | pass |
-| 11 | Migration 0015 safe, additive, from 0014 | reviewed (MIGRATION-REVIEW.md); applied 0014 → 0015 on `tfsc` while 5.3 served; the pre-update copy (0014) restored completely into a throwaway database (then dropped) | pass |
-| 12 | Data intact | right after the update: users, clients, contracts, documents, past agreements, client files, envelopes, recipients, signatures, fields, events, audit log, and every file in `/contracts` and `/data` identical (row hashes, using the columns that existed before for tables that gained columns); 0 rows changed outside runtime bookkeeping. The OCS checker: 39 passed, 0 failed. A signing link emailed before the update was signed after it | pass |
-| – | Prune, down, volume removal, PostgreSQL rebuild | none in the script (static check); in every run: no volume or image removed, no PostgreSQL build, the rollback tag unchanged | pass |
-| – | Secrets | values never printed (names only); `compose.runtime.yaml` mode 600 and excluded from packages; release check on the final package: no `.env`, keys, dumps or secret values | pass |
-| – | Dialog fix (from legal.1, unchanged) | Chromium, 16 checks | 16/16 |
+## 3. Rehearsal 2: production still on 5.3 (5.4 never installed), then 5.6, OCS connected
 
-Problems found by these tests and fixed before this package (all in the production scripts, none in the application):
-1. Compose records a variable left unset as a bare name. Reading it as empty would have given a rolled-back container
-   `DB_POOL_OVERFLOW=''`, and the application cannot start with that.
-2. The comparison counted "left unset" as "added".
-3. The repository linter flagged the checker.
+| # | Step | Result |
+|---|---|---|
+| 1 | 5.3 at `0014` with data | OCS checker 39 passed, 0 failed |
+| 2 | release check, preflight, update | passed; preflight: the rollback image `tfsc-agreements:rollback-20261125` is exactly the running image; update **19.5 s**, migrations **`0014 → 0017`** in one go |
+| 3 | Infrastructure | PostgreSQL, backup, ClamAV same containers, no restart; volumes unchanged |
+| 4 | **Existing data** | every business table and file **identical**; rows changed outside runtime bookkeeping: **0 of 145** |
+| 5 | OCS | checker 39/0 on 5.6; then the separate OCS change (OCS-TFSC-LINK.md): the OCS container reads the 5.6 feed over `tfsc-link` with its token (200) |
+| 6 | Correction, rollback to 5.3, forward again | correction and re-signing as above; rollback to 5.3 on `0017`: OCS still reads the feed (200), 5.3 lists both envelopes; update again: 5.6.0 healthy, OCS 200, checker 43/0 |
 
-## 3. Only your VPS can confirm (in this order)
+(In the sandbox the same 5.6 tag was built in both rehearsals, so the second build replaced the first one's tag. On your
+server each release has its own tag; nothing is removed.)
+
+## 4. Application tests and checks (sandbox)
+
+- Full test suite: **371 passed** (278 subtests), including 10 new 5.6 tests (team access and its limits, user
+  settings, inbox, clause library, wording correction with full data preservation, re-signing after a signature with a
+  witness, refusal during a CRM review, locked clauses, documents correction, a real LibreOffice correction).
+- `ruff check .`: passed. `node --check` on every script: passed.
+- The OCS contract (`packages/integration-contract/agreements-v1/released`): unchanged, byte for byte.
+- Screens checked in Chromium with fictional data (desktop and phone): no console errors; a person without the
+  correct right sees no Correct menu.
+
+## 5. Only your VPS can confirm (in this order)
 
 1. `sudo deploy/agreements-legal/validate-release.sh`: `RELEASE CHECK PASSED`.
-2. `sudo ./agreements.sh preflight`: `PREFLIGHT PASSED`. In particular:
-   - it shows `docker compose 5.6.0`;
-   - `rollback image tfsc-agreements:rollback-20261125 exists and is exactly the running image` (`sha256:09eedd0d…`);
-   - database `tfsc` answers as `crm`, at revision `0014_integration_feed`;
-   - the backup container has `pg_dump`, `pg_restore`, `openssl`, `sha256sum`, the passphrase, the socket, and room;
-   - web and worker environments identical; no published host port; `DB_POOL_SIZE = 5` on both;
-   - Caddy's network → 200.
-3. Whether the production `.env` is found automatically. The preflight prints its path. If not, set `ENV_FILE` in
-   `prod.conf`; the file is only read.
-4. The build on the VPS needs Debian and PyPI over HTTPS (or `BUILD_CA`) and at least 5 GB free. The preflight checks
-   the space.
-5. After the update: the public site https://legal.24-7consultancy.cloud answers as 5.4.0 (`./agreements.sh status`).
-6. The separate OCS change (OCS-TFSC-LINK.md), then OCS reads the feed.
+2. `sudo ./agreements.sh preflight`: `PREFLIGHT PASSED`. In particular: database `tfsc` as `crm` at revision
+   `0014_integration_feed` or `0015_reminders`; environments identical; no host port; `DB_POOL_SIZE = 5`; Caddy → 200.
+3. The build on the VPS needs Debian and PyPI over HTTPS and at least 5 GB free (the preflight checks the space).
+4. After the update: https://legal.24-7consultancy.cloud answers as 5.6.0 (`./agreements.sh status`), and OCS still
+   shows your clients.
 
-## 4. Remaining manual actions
+## 6. Remaining manual actions
 
 | Action | Who / where | When |
 |---|---|---|
 | Unpack beside `/opt/tfsc-agreements-legal`; `validate-release.sh`; `agreements.sh preflight` | you, on the VPS | before the update |
 | `sudo ./agreements.sh update` (answer `y`) | you, on the VPS | when the preflight passes |
-| Check the site, Reminders card, Admin › Reminders, `./agreements.sh status` | you | after the update |
-| **OCS change**: OCS API on `tfsc-link` in the OCS compose file, then `docker compose up -d --no-deps <ocs-api-service>` in the OCS folder (recreates the OCS API container only; a few seconds) | you, in the OCS installation | after the Legal update |
-| Next release: tag the image that then runs as the new rollback image and record it in `prod.conf` (PRODUCTION-ADAPTATION.md §4) | you / support | before the next update |
-| Keep `tfsc-agreements:rollback-20261125` and the new image; do not prune | you | always |
+| Switch team access on for the people who should have it (Admin › Users) | you, in the app | after the update |
+| Keep the rollback image and the new image; do not prune | you | always |
