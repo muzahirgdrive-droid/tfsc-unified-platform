@@ -146,7 +146,12 @@ Every **new** agreement and envelope now starts with its own company's initials 
   used by another company). A change applies to agreements and envelopes made after it; it is in the activity log.
 - An agreement downloaded in Word, changed and uploaded again is still recognised from its reference, old (`TFSC-`) or
   new (`HORM-`).
+- The CRM shows new envelopes with their new reference (it stores references up to 40 characters; the longest new one
+  is 20). It matches agreements to its records by client number (`CL-…`), phone and email, which do not change.
 - Check after the update: generate a House of RCM agreement (or a test one); its reference starts with `HORM-`.
+- If you ever roll back to legal.3 after making agreements with a new prefix: they stay intact and usable, but legal.3
+  recognises uploaded signed copies only of `TFSC-` agreements, and its Trash "erase generated files" does not know the
+  new prefixes. Use neither for those clients until you update forward again.
 
 ## D. OCS (Onboarding and Client Success)
 

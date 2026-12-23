@@ -1,3 +1,46 @@
+# Validation report: package 5.6.0-legal.4 (TFSC Agreements 5.6.0) for legal.24-7consultancy.cloud
+
+## 000. Package 5.6.0-legal.4: each company's own reference numbers (sandbox; nothing was run on your VPS)
+
+What changed from 5.6.0-legal.3 is listed in CHANGELOG-LEGAL.md; how prefixes work is in UPDATE-AND-ROLLBACK.md C.1.
+In short: new agreements and envelopes start with their company's initials (House of RCM `HORM-`, Scribe Align `SA-`,
+Extended Health Services `EHS-`, Quantum Medical Services `QMS-`, MedEquity Solutions `MS-`, 3E Medical Billing `3EMB-`,
+Billing Nest `BN-`; 24-7 Consultancy keeps `TFSC-`). Every existing reference stays exactly as it is. No migration.
+
+Rehearsed on the simulated production of section 1, first brought to **legal.3 exactly as delivered** (the ZIP
+`TFSC-Agreements-Legal-5.6.0-legal.3-2026-12-15-c1c9a49.zip`, installed with its own `agreements.sh update`), so it
+matches your server today. Made-up data only: Scribe Align and House of RCM clients, signed, sent and draft envelopes,
+a House of RCM agreement and envelope made under legal.3 (old-style references), one OCS token, one CRM token.
+Docker Compose v5.6.0, PostgreSQL, backup and ClamAV containers as in production, a separate Caddy in front passing the
+production host name, the OCS container on `tfsc-link`.
+
+| # | Test | Result |
+|---|---|---|
+| 1 | Release check in the package | RELEASE CHECK PASSED, 30 passed, 0 warnings |
+| 2 | Preflight | PREFLIGHT PASSED; environment of both containers identical (23 and 28 variables, values compared, not shown); no host ports; OCS container on `tfsc-link`; Caddy network answers 200 |
+| 3 | Update legal.3 to legal.4 | exit 0 in 24 s; database `0017_team_corrections` to `0017_team_corrections` (nothing applied); authenticated pre-update copy made; the legal.3 image kept as the rollback target |
+| 4 | Infrastructure | PostgreSQL, backup and ClamAV: same containers, same start time, not restarted; 7 volumes unchanged; 0 images removed; no volume, network or image deleted (Docker event log) |
+| 5 | Existing data | users, clients, agreements, documents, past agreements, client files, envelopes, recipients, signatures, fields, events, audit, `/contracts` and `/data`: identical; 342 rows and files compared, none changed outside runtime bookkeeping |
+| 6 | Existing references | all 5 agreement references (`TFSC-…`) and all 5 envelope references unchanged; the legal.3 House of RCM envelope still `A3E961B7-E0FE`, its agreement still `TFSC-E82B…` |
+| 7 | OCS, same token | OCS checker 43 passed, 0 failed straight after the update; the OCS container reads `/meta` over `tfsc-link` (200); after a `HORM-` agreement was signed: 47 passed, 0 failed, and OCS receives `HORM-7A27…` as the agreement reference (OCS accepts any reference up to 120 characters) |
+| 8 | CRM, same token | the CRM activity feed answered exactly as before the update (references, statuses, people, times); new envelopes listed as `HORM-…` and `SA-…` with their company |
+| 9 | The CRM's own code | CRM 1.5.0's `agreements_link` (unchanged, from your CRM package, own migrations on a throwaway database, Preview mode) tested the connection and synced: 3 clients and 8 envelopes stored, old and new references side by side (it stores up to 40 characters; the longest new reference is 20); a second run found nothing new |
+| 10 | New House of RCM agreement | `HORM-<32 characters>` on the agreement, printed on the PDF and in the file name; its envelope `HORM-XXXXXXXX-XXXX`; signed to completion; margin line `Envelope ID: HORM-…` |
+| 11 | Uploads | a signed copy of the legal.3 agreement (`TFSC-…`) uploaded after the update is recognised as that agreement; the same for `SA-` and `TFSC-` in the tests |
+| 12 | Company settings | every company shows its prefix; a Super Admin can change it (2 to 6 letters or digits with at least one letter; not used by another company; PREVIEW, TEST and CL refused); the change is audited and affects only new references |
+| 13 | Rollback to legal.3 | exit 0; legal.3 image back; PostgreSQL, backup and ClamAV untouched; `HORM-` agreements and envelopes open and work on legal.3; OCS checker 47 passed; CRM feed 200 |
+| 14 | Forward again | exit 0 in 22 s from the same folder; rollback target still the legal.3 image; nothing removed through the whole sequence |
+| 15 | Application tests | 377 passed, 0 failed (includes 6 new tests for the prefixes and 2 for the legal.3 CRM activity feed); `ruff`: all checks passed; `node --check` on the changed scripts |
+
+**If you ever roll back to legal.3 after making `HORM-` (or other non-`TFSC-`) agreements:** they stay intact and
+usable, but legal.3 only recognises uploaded signed copies of `TFSC-` agreements, and legal.3's "erase generated files"
+in Trash does not know the new prefixes, so use neither for those clients until you update forward again.
+
+**Only your VPS can confirm:** that the update runs the same there (`./agreements.sh preflight`, then `update --yes`),
+that a new House of RCM agreement shows `HORM-`, and that OCS and the CRM keep reading (their status pages).
+
+---
+
 # Validation report: package 5.6.0-legal.3 (TFSC Agreements 5.6.0) for legal.24-7consultancy.cloud
 
 ## 00. Package 5.6.0-legal.3: read-only agreement activity for the TFSC CRM (sandbox; nothing was run on your VPS)
