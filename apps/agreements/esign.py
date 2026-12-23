@@ -271,9 +271,14 @@ def settings_value(payload: dict | None, current: dict | None = None) -> dict:
     return out
 
 
-def new_ref(c) -> str:
+def new_ref(c, entity_name: str = '') -> str:
+    """A new envelope reference: the company's prefix, then 8 and 4 random characters (HORM-1A2B3C4D-5E6F). An existing
+    envelope keeps the reference it has (references.py)."""
+    import references
+    prefix = references.prefix_for(c, entity_name) if entity_name else ''
     while True:
         ref = secrets.token_hex(4).upper() + '-' + secrets.token_hex(2).upper()
+        ref = f'{prefix}-{ref}' if prefix else ref
         if not c.execute(select(envelopes.c.id).where(envelopes.c.ref == ref)).first():
             return ref
 
@@ -354,7 +359,7 @@ def create(c, actor: dict, payload: dict) -> dict:
     t = now()
     # A test agreement (or a test client) makes a test envelope; the send wizard can still switch it.
     test = payload['test'] if isinstance(payload.get('test'), bool) else bool((contract or {}).get('test') or (client or {}).get('test'))
-    envelope = dict(id=db.uid(), ref=new_ref(c), owner_id=actor['id'], entity=entity_name, client_id=client_id, contract_id=contract['id'] if contract else None,
+    envelope = dict(id=db.uid(), ref=new_ref(c, entity_name), owner_id=actor['id'], entity=entity_name, client_id=client_id, contract_id=contract['id'] if contract else None,
                     subject='', message='', status='draft', template_name=None, settings=settings_value(None), version=1, created=t, updated=t,
                     expiry_warned=False, completion_attempts=0, test=test)
     c.execute(envelopes.insert().values(**envelope))
@@ -1113,7 +1118,7 @@ def copy(c, actor: dict, source: dict, *, as_template: str | None = None, client
     """New draft (or template) with the same documents, recipients and field layout, without any signing data."""
     sec.ensure_company(actor, source['entity'])
     t = now()
-    target = dict(id=db.uid(), ref=new_ref(c), owner_id=actor['id'], entity=source['entity'], client_id=client_id if client_id is not None else (None if as_template else source['client_id']),
+    target = dict(id=db.uid(), ref=new_ref(c, source['entity']), owner_id=actor['id'], entity=source['entity'], client_id=client_id if client_id is not None else (None if as_template else source['client_id']),
                   contract_id=None if as_template else source['contract_id'], subject=source['subject'], message=source['message'],
                   status='template' if as_template else 'draft', template_name=as_template, settings=settings_value(None, {k: source['settings'][k] for k in source['settings']}),
                   version=1, created=t, updated=t, expiry_warned=False, completion_attempts=0,

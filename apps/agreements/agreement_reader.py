@@ -4,8 +4,9 @@ People generate an agreement here, download it in Word, change it (a fee, a date
 from Word. Before release 5.5 such an upload had no agreement type: a Services Agreement sent that way counted as "other",
 so the client stayed "Services Agreement: not sent", and Client Success received nothing for it.
 
-Every agreement generated here prints its reference ("Agreement Reference TFSC-…") on the first page and in the running
-footer, so the PDF tells us which generated agreement it came from:
+Every agreement generated here prints its reference ("Agreement Reference TFSC-…", or the company's own prefix such as
+"HORM-…" from package 5.6.0-legal.4) on the first page and in the running footer, so the PDF tells us which generated
+agreement it came from (the 32 characters after the prefix identify it, whatever the prefix):
 
   * reference found, same client and company: the upload is that agreement (type, client, contract). Its text is compared
     word by word with the generated PDF; what changed is listed for the sender, and a changed fee or effective date is what
@@ -32,7 +33,7 @@ from esign_db import document_facts
 from sqlalchemy import select
 
 KINDS = ('baa', 'services', 'nda')
-REFERENCE = re.compile(r'TFSC-\s?([0-9A-F]{32})\b')
+REFERENCE = re.compile(r'[A-Z0-9]-\s?([0-9A-F]{32})\b')   # any company prefix (TFSC-, HORM-, SA-…) then the 32 characters
 PAGE_COUNTER = re.compile(r'^\s*page\s+\d+\s+of\s+\d+\s*$', re.I)
 MAX_CHANGES = 40
 NUMBER = re.compile(r'(?<![\w.])\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*%?')
@@ -68,13 +69,18 @@ def kind_from_title(pages: list[str]) -> str | None:
 
 
 def references(pages: list[str]) -> list[str]:
+    """The 32-character identities of the agreement references printed in the PDF (prefix left out), first seen first."""
     seen = []
     for text in pages[:3] + pages[-1:]:
         for m in REFERENCE.finditer(text.upper()):
-            ref = 'TFSC-' + m.group(1)
-            if ref not in seen:
-                seen.append(ref)
+            if m.group(1) not in seen:
+                seen.append(m.group(1))
     return seen
+
+
+def contract_of(c, ident: str) -> str | None:
+    """The agreement whose reference ends in these 32 characters, whatever its company prefix (None if there is none)."""
+    return c.execute(select(db.contracts.c.id).where(db.contracts.c.id.like('%-' + ident))).scalars().first()
 
 
 def _furniture(pages: list[str]) -> set[str]:
@@ -220,7 +226,10 @@ def recognise(c, actor: dict, envelope: dict, raw: bytes) -> dict:
     if not pages:
         return out
     title_kind = kind_from_title(pages)
-    for ref in references(pages):
+    for ident in references(pages):
+        ref = contract_of(c, ident)
+        if not ref:
+            continue
         contract = c.execute(select(db.contracts.c.id, db.contracts.c.client_id, db.contracts.c.entity, db.contracts.c.payload)
                              .where(db.contracts.c.id == ref)).mappings().first()
         if not contract:

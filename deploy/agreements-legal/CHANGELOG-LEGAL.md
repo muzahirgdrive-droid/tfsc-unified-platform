@@ -1,5 +1,34 @@
 # Change log: TFSC Agreements, production package for legal.24-7consultancy.cloud
 
+## Package 5.6.0-legal.4 (TFSC Agreements 5.6.0): each company's own reference numbers
+
+Built on 5.6.0-legal.3 exactly as delivered (the CRM activity feed is unchanged). One correction asked by the owner:
+every agreement generated here was numbered `TFSC-…` and every envelope had a bare `1A2B3C4D-5E6F`, whichever company it
+was for. From this package each company's **new** agreements and envelopes start with that company's initials: House
+of RCM `HORM-`, 24-7 Consultancy `TFSC-` (as before), Scribe Align `SA-`, Extended Health Services `EHS-`, Quantum
+Medical Services `QMS-`, MedEquity Solutions `MS-`, 3E Medical Billing `3EMB-`, Billing Nest `BN-`; a company added
+later gets its initials. A Super Admin can change a prefix (Admin › Company settings › Edit company details).
+
+- **Existing data is not touched.** No migration, no table, no column; nothing is renumbered. Agreements and envelopes
+  made before the update keep exactly their references. A prefix a Super Admin sets is stored in the settings table
+  (`reference_prefixes`) only when it is set.
+- **What stays the same:** the 32 characters after an agreement's prefix are still its generation job's id, so an
+  uploaded copy is recognised by them whatever its prefix (`TFSC-` or `HORM-`), and the links to its job (CRM review,
+  wording correction, Trash) work for both. The OCS feed's contract allows any reference text; its shape, address and
+  tokens are unchanged. The CRM reads references as text and links on client number, phone and email, as before.
+- **Signed PDFs:** the line in the left margin reads `Envelope ID: HORM-1A2B3C4D-5E6F` for a new envelope (the company is
+  in the reference). An envelope made before the update keeps `TFSC Envelope ID: …` when it completes.
+- **Fixed on the way:** emptying the Trash of a client kept the generation record of its signed agreements only when
+  the reference started with `TFSC-`; it now finds them from any prefix.
+
+Files: `apps/agreements/references.py` (new), `worker.py` (agreement reference), `esign.py` (envelope reference),
+`agreement_reader.py` (recognition by the 32 characters), `client_trash.py`, `corrections.py`, `crm_bridge.py` (the job
+from any prefix), `portal.py` (preview), `esign_pdf.py` (margin line), `company_admin.py`, `companies.py`, `admin.js`
+(Reference prefix in Company settings), `esign.js`, tests `test_references_legal4.py` and `test_crm_activity_legal3.py`
+(new; legal.3 had no tests in the repository), `test_esign.py` (the margin line), `prod.conf`
+(`PACKAGE_BUILD=5.6.0-legal.4`), UPDATE-AND-ROLLBACK.md (= START-HERE.md, section C.1), CHANGELOG-LEGAL.md,
+VALIDATION-REPORT.md.
+
 ## Package 5.6.0-legal.3 (TFSC Agreements 5.6.0): read-only agreement activity for the TFSC CRM
 
 One addition to 5.6.0-legal.2, so that the TFSC CRM (on its own server) can show "Agreement sent" as soon as an envelope

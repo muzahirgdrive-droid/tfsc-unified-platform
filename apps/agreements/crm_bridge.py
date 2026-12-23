@@ -5,6 +5,7 @@ from sqlalchemy import Table,Column,String,Text,Float,Integer,JSON,ForeignKey,Un
 from fastapi import Request,HTTPException
 from fastapi.responses import FileResponse,RedirectResponse
 import database as db
+import references
 import security as sec
 import server as legacy
 from entities import signature_path
@@ -62,7 +63,7 @@ def release_failed(c,job_ids):
  if job_ids:c.execute(reviews.update().where(reviews.c.job_id.in_(list(job_ids)),reviews.c.state=='queued').values(state='approved',job_id=None,version=reviews.c.version+1,updated=time.time()))
 def check_download(c,document):
  # Legacy finalized documents have no review link. New reviewed artifacts must match their released manifest.
- row=c.execute(select(reviews).where(reviews.c.job_id==document['contract_id'].removeprefix('TFSC-').lower())).mappings().first()
+ row=c.execute(select(reviews).where(reviews.c.job_id==(references.job_of(document['contract_id']) or document['contract_id'].lower()))).mappings().first()
  if row and (row['state']!='issued' or not any(x['id']==document['id'] and x['sha256']==document['sha256'] for x in row['manifest'] or [])):raise HTTPException(403,'This document has not been released.')
 
 async def signed(request,c):

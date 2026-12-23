@@ -24,6 +24,7 @@ import database as db
 import entities as entmod
 import security as sec
 import companies as comp
+import references
 from entities import get_entity
 
 LETTERHEAD_LIMIT = 8_000_000
@@ -354,10 +355,14 @@ def create_company(actor: dict, payload: dict) -> dict:
     geometry = _geometry(payload, parsed)
     logo_bytes, logo_ext = (validate_logo(payload['logo']) if payload.get('logo') else make_logo(identity['short'], identity['color']))
     now = time.time()
+    with db.engine.connect() as c:
+        prefix = _prefix_change(c, payload, identity['name'], '')
     with db.engine.begin() as c:
         if c.execute(select(db.companies.c.key).where(db.companies.c.name == identity['name'])).first() or identity['name'] in entmod._BUILTINS:
             raise ValueError('A company with that legal name already exists.')
         key = _unique_key(c, identity['short'], identity['name'])
+        if prefix:
+            references.save(c, key, prefix)
         c.execute(db.companies.insert().values(key=key, letterhead=parsed['bytes'], letterhead_sha256=parsed['sha256'],
                   logo=logo_bytes, logo_ext=logo_ext, width=geometry['width'], top=geometry['top'], bottom=geometry['bottom'],
                   left=geometry['left'], right=geometry['right'], active=True, created=now, created_by=actor['id'], updated=now,
@@ -393,11 +398,15 @@ def update_company(actor: dict, key: str, payload: dict) -> dict:
     if payload.get('logo'):
         logo_bytes, logo_ext = validate_logo(payload['logo'])
         values.update(logo=logo_bytes, logo_ext=logo_ext)
+    with db.engine.connect() as c:
+        prefix = _prefix_change(c, payload, row['name'], key)
     with db.engine.begin() as c:
         if c.execute(select(db.companies.c.key).where(db.companies.c.name == identity['name'], db.companies.c.key != key)).first() or (identity['name'] != row['name'] and identity['name'] in entmod._BUILTINS):
             raise ValueError('A company with that legal name already exists.')
         c.execute(db.companies.update().where(db.companies.c.key == key).values(**values))
-        db.log(c, actor, 'company.updated', detail={'company': identity['name'], 'key': key})
+        if prefix:
+            references.save(c, key, prefix)
+        db.log(c, actor, 'company.updated', detail={'company': identity['name'], 'key': key} | ({'reference_prefix': prefix} if prefix else {}))
     entmod.invalidate()
     if payload.get('signature') or payload.get('remove_signature'):
         with db.engine.begin() as c:
@@ -425,6 +434,21 @@ def _settings_put(c, key: str, value: dict) -> None:
         c.execute(db.settings.insert().values(key=key, value=value))
 
 
+def _prefix_change(c, payload: dict, name: str, key: str) -> str | None:
+    """The reference prefix a Super Admin typed, checked; None when it was left empty or did not change."""
+    typed = str(payload.get('reference_prefix') or '').strip()
+    if not typed:
+        return None
+    prefix = references.validate(typed, name, key, c)
+    current = references.prefixes(c).get(name) or references.default_prefix(name, key)
+    return prefix if prefix != current else None
+
+
+def _prefix_of(name: str, key: str) -> str:
+    with db.engine.connect() as c:
+        return references.prefix_for(c, name) if name in entmod.ENTITIES else references.default_prefix(name, key)
+
+
 def builtin_detail(key: str) -> dict:
     """What the edit form shows for a built-in company: its current details (original values plus any saved changes)."""
     name = next((n for n, e in entmod._BUILTINS.items() if e['key'] == key), None)
@@ -437,7 +461,8 @@ def builtin_detail(key: str) -> dict:
             'governing_state': e['governing_state'], 'timezone': e['timezone'], 'color': e['color'], 'accent': e['accent'], 'dark': e['dark'],
             'signatory': p['signatory'], 'title': p['title'], 'signature_scale': p['scale'], 'has_signature': p['source'] is not None,
             'services': None, 'doc_types': e.get('doc_types') or ['baa', 'services', 'nda'], 'active': True, 'custom': False, 'builtin': True,
-            'margins': {k: round(e[k] / 1440, 2) for k in ('top', 'bottom', 'left', 'right')}, 'width': e['width'], 'logo': e['logo_url']}
+            'margins': {k: round(e[k] / 1440, 2) for k in ('top', 'bottom', 'left', 'right')}, 'width': e['width'], 'logo': e['logo_url'],
+            'reference_prefix': _prefix_of(name, key)}
 
 
 def update_builtin(actor: dict, key: str, payload: dict) -> dict:
@@ -474,15 +499,19 @@ def update_builtin(actor: dict, key: str, payload: dict) -> dict:
         if any(geometry[k] != current[k] for k in entmod.GEOMETRY):
             value.update(geometry)
     before = {k: current.get(k) for k in entmod.BUILTIN_EDITABLE}
-    changed = sorted([k for k in entmod.BUILTIN_EDITABLE if value.get(k, before[k]) != before[k]] + list(files))
+    with db.engine.connect() as c:
+        prefix = _prefix_change(c, payload, name, key)
+    changed = sorted([k for k in entmod.BUILTIN_EDITABLE if value.get(k, before[k]) != before[k]] + list(files) + (['reference_prefix'] if prefix else []))
     with db.engine.begin() as c:
+        if prefix:
+            references.save(c, key, prefix)
         for part, raw in files.items():
             _settings_put(c, entmod.override_key(key, part), {'data': base64.b64encode(raw).decode()})
         _settings_put(c, entmod.override_key(key), value)
         if identity['signatory'] != current['signatory'] or identity['title'] != current['title'] or payload.get('signature'):
             comp.save_profile(c, actor, current, {'signatory': identity['signatory'], 'title': identity['title']}
                               | {k: payload[k] for k in ('signature', 'signature_kind') if payload.get(k)})
-        db.log(c, actor, 'company.updated', detail={'company': name, 'key': key, 'changed': changed})
+        db.log(c, actor, 'company.updated', detail={'company': name, 'key': key, 'changed': changed} | ({'reference_prefix': prefix} if prefix else {}))
     entmod.invalidate()
     return builtin_detail(key)
 
@@ -503,7 +532,8 @@ def _public(key: str) -> dict:
             'color': row['color'], 'accent': row['accent'], 'dark': row['dark'], 'signatory': row['signatory'], 'title': row['title'],
             'signature_scale': row['signature_scale'], 'services': row['services'], 'doc_types': row['doc_types'],
             'active': row['active'], 'custom': True, 'has_signature': p['source'] is not None,
-            'margins': {k: round(row[k] / 1440, 2) for k in ('top', 'bottom', 'left', 'right')}, 'width': row['width']}
+            'margins': {k: round(row[k] / 1440, 2) for k in ('top', 'bottom', 'left', 'right')}, 'width': row['width'],
+            'reference_prefix': _prefix_of(row['name'], row['key'])}
 
 
 def all_service_ids() -> set:

@@ -96,6 +96,7 @@
     if (!c.signatory) about.append(el("p", "notice notice-warning", `Add who signs for ${c.short} (name and title) and select Save: agreements for ${c.short} can be generated once it is set.`));
     about.append(field("Authorized signatory", name), field("Title", title, c.default_signatory ? `Prints under the signature as “Title: …”. Default: ${c.default_signatory}, ${c.default_title}.` : "Prints under the signature as “Title: …”."));
     about.append(el("p", "muted small company-address", c.address || ""));
+    if (c.reference_prefix) about.append(el("p", "muted small", `References: new agreements and envelopes start with ${c.reference_prefix}-`));
     const row = el("div", "sig-tools"); row.style.marginTop = "6px";
     row.append(button("Edit company details", async () => { try { companyForm((await api(`/api/admin/companies/details/${encodeURIComponent(c.key)}`)).company); } catch (e) { fail(e); } }, "button button-quiet button-sm"));
     if (c.custom) row.append(button("Remove", async () => { if (!confirm(`Hide ${c.short}? Its past agreements are kept; it will no longer be selectable for new ones.`)) return; await api(`/api/admin/companies/custom/${encodeURIComponent(c.key)}/active`, {active: false}); toast(`${c.short} removed.`); await companies(); }, "button button-ghost button-sm"));
@@ -191,6 +192,8 @@
     const tz = input(existing?.timezone || "America/New_York", "text", {maxLength: 60});
     const signatory = input(existing?.signatory || "", "text", {maxLength: 150}), title = input(existing?.title || "", "text", {maxLength: 150});
     const color = input(existing?.color || "#1D4277", "text", {maxLength: 9}), accent = input(existing?.accent || "#189BD2", "text", {maxLength: 9});
+    const prefix = input(existing?.reference_prefix || "", "text", {maxLength: 6, placeholder: editing ? "" : "Initials, e.g. HORM"});
+    prefix.style.textTransform = "uppercase";
     const docCB = {}; ["baa", "services", "nda"].forEach(t => { docCB[t] = input("", "checkbox"); docCB[t].checked = existing ? (existing.doc_types || []).includes(t) : true; });
     const marginInputs = {}; ["top", "bottom", "left", "right"].forEach(k => { marginInputs[k] = input(existing?.margins?.[k] ?? "", "number", {step: "0.05", min: "0"}); });
 
@@ -260,7 +263,9 @@
     const column = el("div", "form-column"); column.style.display = "grid"; column.style.gap = "18px";
     column.append(
       panel("1", "IDENTITY", "Company name", grid2(field("Legal name *", name, editing ? "Fixed: it identifies the company on every agreement, envelope, mailbox and permission already in the system." : ""), field("Short name *", short, "How agreements refer to the company, e.g. (\"24-7 Consultancy\").")),
-            grid2(field("Display name", display, "Shown on emails, the signing page and the company list."), field("Notice / reply-to email", email, "Printed as the company's notice email on agreements."))),
+            grid2(field("Display name", display, "Shown on emails, the signing page and the company list."), field("Notice / reply-to email", email, "Printed as the company's notice email on agreements.")),
+            grid2(field("Reference prefix", prefix, editing ? `New agreements and envelopes of this company start with ${existing.reference_prefix}- (for example ${existing.reference_prefix}-1A2B3C4D-5E6F). Existing ones keep their reference.`
+                                                             : "New agreements and envelopes of this company start with it (2 to 6 letters or digits). Leave empty to use the company's initials."))),
       panel("2", "BRAND & LETTERHEAD", "Letterhead and logo", (() => { const w = el("div"); w.append(el("label", "", "Letterhead (.docx)"), lhInput, lhNote, lhCheck); return w; })(),
             grid2((() => { const w = el("div", "field"); w.append(el("label", "", editing ? "Company logo" : "Company logo (optional)"), logoNow, logoInput, el("p", "field-note", editing ? "PNG or JPEG." : "PNG or JPEG. A wordmark is generated if you skip it.")); return w; })(),
                   (() => { const w = el("div"); w.append(grid2(field("Brand colour", color), field("Accent colour", accent)), colourNote); return w; })())),
@@ -281,6 +286,7 @@
       const margins = {}; ["top", "bottom", "left", "right"].forEach(k => { if (marginInputs[k].value !== "") margins[k] = Number(marginInputs[k].value); });
       const payload = {name: name.value, short: short.value, display: display.value, email: email.value, address: address.value,
         governing_state: state.value, timezone: tz.value, signatory: signatory.value, title: title.value, color: color.value, accent: accent.value,
+        reference_prefix: prefix.value.trim().toUpperCase(),
         services: [...servicesBox.children].map(r => r._get()).filter(s => s.name.trim()), doc_types: ["baa", "services", "nda"].filter(t => docCB[t].checked), margins};
       if (st.letterhead) payload.letterhead = st.letterhead;
       if (st.logo) payload.logo = st.logo;

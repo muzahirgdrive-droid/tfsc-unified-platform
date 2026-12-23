@@ -190,14 +190,14 @@ def sec_clean(value, label: str, limit: int, required=False) -> str:
     return esign.clean(value, label, limit, required)
 
 
-def public_profile(p: dict, mailbox: str = '') -> dict:
+def public_profile(p: dict, mailbox: str = '', prefix: str = '') -> dict:
     entity = get_entity(p['entity'])
     return {'entity': p['entity'], 'key': p['key'], 'short': entity['short'], 'signatory': p['signatory'], 'title': p['title'],
             'default_signatory': entity['signatory'], 'default_title': entity['title'], 'has_signature': p['source'] is not None,
             'signature_source': p['source'], 'signature_kind': p['kind'], 'signature_scale': p['scale'], 'default_signature_scale': entity['signature_scale'],
             'updated': p['updated'], 'color': entity['color'],
             'accent': entity['accent'], 'logo': entity['logo_url'], 'custom': entity.get('custom', False), 'mailbox': mailbox,
-            'address': entity['address'], 'governing_state': entity['governing_state']}
+            'address': entity['address'], 'governing_state': entity['governing_state'], 'reference_prefix': prefix}
 
 
 # ------------------------------------------------------------------ workspace settings
@@ -503,7 +503,9 @@ def install(app) -> None:  # noqa: C901  (route table)
         import mailer
         with db.engine.connect() as c:
             super_admin(request, c)
-            return {'companies': [public_profile(profile(c, name, with_image=False), mailer.load(c, name)['address']) for name in ENTITIES],
+            import references
+            prefixes = references.prefixes(c)
+            return {'companies': [public_profile(profile(c, name, with_image=False), mailer.load(c, name)['address'], prefixes.get(name, '')) for name in ENTITIES],
                     'workspace': workspace(c)}
 
     @app.post('/api/admin/companies/clean-signature')

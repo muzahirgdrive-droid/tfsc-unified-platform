@@ -19,6 +19,7 @@ from fastapi import Body, HTTPException, Request
 from sqlalchemy import delete, func, select, update
 
 import database as db
+import references
 import security as sec
 from esign_db import client_agreements, client_contacts, client_files, envelopes
 
@@ -207,9 +208,11 @@ def purge_generated(c, client_id: str) -> int:
     for row in c.execute(select(db.contracts.c.id, db.contracts.c.payload).where(db.contracts.c.id.in_(gone))).mappings():
         payload = row['payload'] if isinstance(row['payload'], dict) else {}
         c.execute(update(db.contracts).where(db.contracts.c.id == row['id']).values(payload={'entity': payload.get('entity', ''), 'purged': True}))
-    job_ids = [i.removeprefix('TFSC-').lower() for i in gone]
+    job_ids = [references.job_of(i) or i.lower() for i in gone]
+    # the jobs of agreements still kept (any company prefix: TFSC-, HORM-, ...); every other job of this client is erased
+    kept_jobs = {references.job_of(i) for i in c.execute(select(db.contracts.c.id).where(db.contracts.c.client_id == client_id, db.contracts.c.id.notin_(gone))).scalars()}
     for row in c.execute(select(db.jobs.c.id, db.jobs.c.payload).where(db.jobs.c.client_id == client_id)).mappings():
-        if row['id'] in job_ids or not c.execute(select(db.contracts.c.id).where(db.contracts.c.id == 'TFSC-' + row['id'].upper())).first():
+        if row['id'] in job_ids or row['id'] not in kept_jobs:
             payload = row['payload'] if isinstance(row['payload'], dict) else {}
             c.execute(update(db.jobs).where(db.jobs.c.id == row['id']).values(payload={'entity': payload.get('entity', ''), 'purged': True}, result=None))
     return len(gone)

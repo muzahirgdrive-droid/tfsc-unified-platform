@@ -1,4 +1,4 @@
-# TFSC Agreements 5.6.0 (package 5.6.0-legal.3) on legal.24-7consultancy.cloud: update and rollback
+# TFSC Agreements 5.6.0 (package 5.6.0-legal.4) on legal.24-7consultancy.cloud: update and rollback
 
 For **this server only**: project `tfsc-agreements-legal`, web `legal-agreements`, worker `agreements-worker`, database
 `tfsc` (superuser `crm`), Caddy managed separately on `alphabridge_edge`, no published host port. Do not use `upstream/`.
@@ -20,7 +20,8 @@ production does not set stay unset. **Nothing needs to be edited by hand**, whic
 | 5.4 (package 5.4.0-legal.2 installed) | `0015_reminders` | applies 0016, 0017 |
 | 5.5 | `0016_document_facts` | applies 0017 |
 | 5.6 (package 5.6.0-legal.1 installed) | `0017_team_corrections` | nothing (only the application image is rebuilt: authenticated backup copies from legal.2, and the CRM activity feed) |
-| 5.6 (package 5.6.0-legal.2 installed) | `0017_team_corrections` | nothing (only the application image is rebuilt; this package adds one read-only feed for the TFSC CRM, section D.2) |
+| 5.6 (package 5.6.0-legal.2 installed) | `0017_team_corrections` | nothing (only the application image is rebuilt: the CRM activity feed from legal.3, section D.2, and the company reference prefixes, section C.1) |
+| 5.6 (package 5.6.0-legal.3 installed) | `0017_team_corrections` | nothing (only the application image is rebuilt; this package adds the company reference prefixes, section C.1) |
 
 Rollback target: the update tags the image that runs at that moment as
 `tfsc-agreements:rollback-<date>-<first 12 characters of its ID>` (a tag is added; nothing is removed or retagged) and
@@ -35,11 +36,11 @@ return to exactly that image. If that image is already `tfsc-agreements:rollback
    ```
    sudo mkdir -p /opt/tfsc-agreements-legal-releases
    cd /opt/tfsc-agreements-legal-releases
-   sudo unzip /root/TFSC-Agreements-Legal-5.6.0-legal.3-<date>-<commit>.zip
-   cd TFSC-Agreements-Legal-5.6.0-legal.3-<date>-<commit>
-   cat VERSION                                   # build 5.6.0-legal.3, and the commit
+   sudo unzip /root/TFSC-Agreements-Legal-5.6.0-legal.4-<date>-<commit>.zip
+   cd TFSC-Agreements-Legal-5.6.0-legal.4-<date>-<commit>
+   cat VERSION                                   # build 5.6.0-legal.4, and the commit
    ```
-   An earlier release folder (for example 5.6.0-legal.2) can stay where it is; it is not used.
+   An earlier release folder (for example 5.6.0-legal.3) can stay where it is; it is not used.
 3. Check the package on the server:
    ```
    sudo deploy/agreements-legal/validate-release.sh
@@ -121,14 +122,42 @@ Sign in at https://legal.24-7consultancy.cloud as Super Admin. What to look at:
 
 Keep the rollback image and the new image (no prune).
 
+### C.1 Company reference numbers (new in package 5.6.0-legal.4)
+
+Every **new** agreement and envelope now starts with its own company's initials instead of TFSC for everyone:
+
+| Company | New agreement reference | New envelope reference |
+|---|---|---|
+| House of RCM, LLC | `HORM-` and 32 characters | `HORM-1A2B3C4D-5E6F` |
+| 24-7 Consultancy LLC | `TFSC-` and 32 characters (as before) | `TFSC-1A2B3C4D-5E6F` |
+| Scribe Align LLC | `SA-…` | `SA-…` |
+| Extended Health Services Inc. | `EHS-…` | `EHS-…` |
+| Quantum Medical Services | `QMS-…` | `QMS-…` |
+| MedEquity Solutions, Inc. | `MS-…` | `MS-…` |
+| 3E Medical Billing, LLC | `3EMB-…` | `3EMB-…` |
+| Billing Nest, LLC | `BN-…` | `BN-…` |
+| a company added later | its initials | its initials |
+
+- **Nothing that exists changes.** Every agreement and envelope made before the update keeps exactly the reference it
+  has: on its PDFs, in emails, certificates, the client records, the OCS feed and the CRM. No database change, no
+  migration; the update does not touch a single record.
+- **Admin › Company settings** shows each company's prefix ("References: new agreements and envelopes start with
+  HORM-"). **Edit company details › Reference prefix** changes it (2 to 6 letters or digits, at least one letter, not
+  used by another company). A change applies to agreements and envelopes made after it; it is in the activity log.
+- An agreement downloaded in Word, changed and uploaded again is still recognised from its reference, old (`TFSC-`) or
+  new (`HORM-`).
+- Check after the update: generate a House of RCM agreement (or a test one); its reference starts with `HORM-`.
+
 ## D. OCS (Onboarding and Client Success)
 
 Nothing changes for OCS. The integration feed, its address, its token and the shape of what it returns are the same as
-in 5.4. If OCS is already on `tfsc-link`, the update checks that it still reaches the feed before and after the switch.
+in 5.4. From package 5.6.0-legal.4 a new agreement's `reference` in the feed starts with its company's prefix (for
+example `HORM-…`); the feed's contract has always allowed any reference text (up to 120 characters), and references
+already sent to OCS do not change. If OCS is already on `tfsc-link`, the update checks that it still reaches the feed before and after the switch.
 If it is not yet, the separate change in `OCS-TFSC-LINK.md` still applies (it belongs to the OCS stack, not to this
 update).
 
-## D.2 TFSC CRM link (new in package 5.6.0-legal.3)
+## D.2 TFSC CRM link (new in package 5.6.0-legal.3; unchanged in legal.4)
 
 The TFSC CRM runs on a different server. It reads two things from this server and **never writes anything here**:
 
@@ -171,7 +200,7 @@ put the OCS server's public IP on the same line too (`not remote_ip <CRM IP> <OC
 ## E. Rollback
 
 ```
-cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.3-<date>-<commit>
+cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.4-<date>-<commit>
 sudo ./agreements.sh rollback
 ```
 - It returns to the image recorded in `state/rollback-image` (the one that ran before the update) and checks it still
@@ -202,7 +231,7 @@ or restored.** The passphrase and the keys never appear in a command line or in 
 ### F.1 Authenticated copy (`.auth` file present): the normal procedure
 
 ```
-cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.3-<date>-<commit>
+cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.4-<date>-<commit>
 P=tfsc-agreements-legal
 W=$(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=legal-agreements)
 K=$(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=agreements-worker)

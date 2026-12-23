@@ -713,7 +713,7 @@
         : r.how === "chosen" ? "You set the type yourself."
         : `We couldn't tell what this is. Pick the type so it counts on ${client}'s record. Leave it as Other if it isn't a BAA, Services Agreement or NDA.`;
       const p = el("p", "said small", said); if (r.contract_id) p.title = r.contract_id; row.append(p);
-      const changes = (r.changes || []).filter(x => !/^TFSC-?[0-9A-F]{32},?$/i.test(x.before));
+      const changes = (r.changes || []).filter(x => !/^[A-Z0-9]{1,8}-?[0-9A-F]{32},?$/i.test(x.before));   // a reference (TFSC-…, HORM-…) is not a change
       if (r.how === "reference") {
         if (!changes.length) row.append(el("p", "small muted", "The wording is the same as the generated agreement."));
         else {

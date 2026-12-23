@@ -15,6 +15,7 @@ import companies
 import marks
 import client_numbers
 import client_trash
+import references
 import entities as entities_mod
 import static_assets
 from entities import ENTITIES, get_entity
@@ -345,7 +346,8 @@ def preview(payload:dict,request:Request):
         a=sec.get_actor(request,c);d=legacy.validate(payload);sec.ensure_company(a,d['entity']);check_services(a,d)
         if d['id']:client_allowed(c,a,d['id']);db.log(c,a,'contract.previewed',d['id'])
     with db.engine.connect() as c:company=companies.profile(c,d['entity'],with_image=False)
-    docs=legacy.build_documents(d,'TFSC-PREVIEW',company)
+    with db.engine.connect() as c:preview_ref=references.preview_id(c,d['entity'])   # HORM-PREVIEW, TFSC-PREVIEW: the company's own prefix
+    docs=legacy.build_documents(d,preview_ref,company)
     return {'documents':[{k:v for k,v in x.items() if k!='data'} for x in docs]}
 
 def output_path(raw,a):

@@ -626,7 +626,10 @@ def stamp(raw: bytes, ref: str, fields: list[dict], signers: dict[str, dict]) ->
         c.setFont(regular, 6.5)
         c.translate(22, dh / 2)
         c.rotate(90)
-        c.drawCentredString(0, 0, _safe_text(f'TFSC Envelope ID: {ref}', regular))
+        # A reference with its company's prefix (HORM-1A2B3C4D-5E6F, package 5.6.0-legal.4) names the company itself; an older
+        # bare reference keeps the line it always had.
+        label = 'Envelope ID' if re.fullmatch(r'[A-Z0-9]{2,6}-[0-9A-F]{8}-[0-9A-F]{4}', ref or '') else 'TFSC Envelope ID'
+        c.drawCentredString(0, 0, _safe_text(f'{label}: {ref}', regular))
         c.restoreState()
         page_fields = by_page.get(number, [])
         for f in page_fields:

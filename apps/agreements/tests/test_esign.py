@@ -215,7 +215,8 @@ class Lifecycle(Base):
             pdf = self.api.get(f"/api/esign/documents/{doc['id']}/file?final=1")
             self.assertEqual(pdf.status_code, 200)
             text = ''.join(p.extract_text() for p in PdfReader(io.BytesIO(pdf.content)).pages)
-            self.assertIn('TFSC Envelope ID: ' + env['ref'], text)
+            self.assertIn('Envelope ID: ' + env['ref'], text)   # the reference carries the company's prefix (SA-…) from 5.6.0-legal.4
+            self.assertRegex(env['ref'], r'^SA-[0-9A-F]{8}-[0-9A-F]{4}$')
             self.assertIn('Jane Example', text)
             self.assertIn('Managing Member', text)
             self.assertIn('Signed by:', text)

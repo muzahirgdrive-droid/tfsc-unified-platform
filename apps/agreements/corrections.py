@@ -31,6 +31,7 @@ from sqlalchemy import delete, func, select, update
 import database as db
 import esign
 import esign_pdf
+import references
 import security as sec
 import wording
 from esign_db import contract_revisions, document_archive, document_facts, documents, envelopes, fields, recipients, removed_documents, sign_sessions, tokens
@@ -71,7 +72,7 @@ def blocked(c, envelope: dict, contract: dict | None) -> str:
     if not contract:
         return 'This envelope was not made from an agreement generated here, so there is no wording to edit. Use Replace, remove or add documents instead.'
     import crm_bridge
-    if c.execute(select(crm_bridge.reviews.c.id).where(crm_bridge.reviews.c.job_id == contract['id'].removeprefix('TFSC-').lower())).first():
+    if c.execute(select(crm_bridge.reviews.c.id).where(crm_bridge.reviews.c.job_id == (references.job_of(contract['id']) or contract['id'].lower()))).first():
         return ('This agreement was released through a review in the CRM, so its files must stay exactly as released. '
                 'Generate a corrected agreement and send it in a new envelope.')
     other = c.execute(select(envelopes.c.ref).where(envelopes.c.contract_id == contract['id'], envelopes.c.id != envelope['id'],

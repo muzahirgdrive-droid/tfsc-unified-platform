@@ -6,6 +6,7 @@ import database as db
 import security as sec
 import server as legacy
 import crm_bridge
+import references
 import companies
 import entities as entmod
 from entities import get_entity
@@ -52,7 +53,8 @@ def friendly(exc):
     return 'The documents could not be created because of an unexpected problem. Please try again; if it keeps happening, tell your Super Admin.'
 
 def process(job):
-    payload=dict(job['payload']);cid='TFSC-'+job['id'].upper();published=[];stage=None
+    payload=dict(job['payload']);published=[];stage=None
+    with db.engine.connect() as c:cid=references.contract_id(c,job['id'],payload['entity'])   # HORM-…, TFSC-…: the company's own prefix (references.py)
     done=threading.Event();threading.Thread(target=keep_alive,args=(job,done),name='tfsc-lease',daemon=True).start()
     try:
         with db.engine.begin() as c:
