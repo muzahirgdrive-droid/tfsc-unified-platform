@@ -627,6 +627,8 @@ import followups
 followups.install(app)
 import integration_v1
 integration_v1.install(app)   # read-only feed for OCS (/api/integration/v1, release 5.3)
+import crm_activity
+crm_activity.install(app)     # read-only agreement activity for the TFSC CRM (/api/integration/crm/v1, package 5.6.0-legal.3)
 import reminders
 reminders.install(app)        # reminder rules, do-not-remind list, Reminder centre, signer stop link (release 5.4)
 import inbox

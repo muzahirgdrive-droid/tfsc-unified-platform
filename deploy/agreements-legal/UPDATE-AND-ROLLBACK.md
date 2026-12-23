@@ -1,4 +1,4 @@
-# TFSC Agreements 5.6.0 (package 5.6.0-legal.2) on legal.24-7consultancy.cloud: update and rollback
+# TFSC Agreements 5.6.0 (package 5.6.0-legal.3) on legal.24-7consultancy.cloud: update and rollback
 
 For **this server only**: project `tfsc-agreements-legal`, web `legal-agreements`, worker `agreements-worker`, database
 `tfsc` (superuser `crm`), Caddy managed separately on `alphabridge_edge`, no published host port. Do not use `upstream/`.
@@ -19,7 +19,8 @@ production does not set stay unset. **Nothing needs to be edited by hand**, whic
 | 5.3 (`tfsc-agreements:20261117-32267ca`) | `0014_integration_feed` | applies 0015, 0016, 0017 |
 | 5.4 (package 5.4.0-legal.2 installed) | `0015_reminders` | applies 0016, 0017 |
 | 5.5 | `0016_document_facts` | applies 0017 |
-| 5.6 (package 5.6.0-legal.1 installed) | `0017_team_corrections` | nothing (only the application image is rebuilt; this package changes the backup authentication only) |
+| 5.6 (package 5.6.0-legal.1 installed) | `0017_team_corrections` | nothing (only the application image is rebuilt: authenticated backup copies from legal.2, and the CRM activity feed) |
+| 5.6 (package 5.6.0-legal.2 installed) | `0017_team_corrections` | nothing (only the application image is rebuilt; this package adds one read-only feed for the TFSC CRM, section D.2) |
 
 Rollback target: the update tags the image that runs at that moment as
 `tfsc-agreements:rollback-<date>-<first 12 characters of its ID>` (a tag is added; nothing is removed or retagged) and
@@ -34,11 +35,11 @@ return to exactly that image. If that image is already `tfsc-agreements:rollback
    ```
    sudo mkdir -p /opt/tfsc-agreements-legal-releases
    cd /opt/tfsc-agreements-legal-releases
-   sudo unzip /root/TFSC-Agreements-Legal-5.6.0-legal.2-<date>-<commit>.zip
-   cd TFSC-Agreements-Legal-5.6.0-legal.2-<date>-<commit>
-   cat VERSION                                   # build 5.6.0-legal.2, and the commit
+   sudo unzip /root/TFSC-Agreements-Legal-5.6.0-legal.3-<date>-<commit>.zip
+   cd TFSC-Agreements-Legal-5.6.0-legal.3-<date>-<commit>
+   cat VERSION                                   # build 5.6.0-legal.3, and the commit
    ```
-   An earlier release folder (for example 5.4.0-legal.2) can stay where it is; it is not used.
+   An earlier release folder (for example 5.6.0-legal.2) can stay where it is; it is not used.
 3. Check the package on the server:
    ```
    sudo deploy/agreements-legal/validate-release.sh
@@ -127,10 +128,50 @@ in 5.4. If OCS is already on `tfsc-link`, the update checks that it still reache
 If it is not yet, the separate change in `OCS-TFSC-LINK.md` still applies (it belongs to the OCS stack, not to this
 update).
 
+## D.2 TFSC CRM link (new in package 5.6.0-legal.3)
+
+The TFSC CRM runs on a different server. It reads two things from this server and **never writes anything here**:
+
+| What the CRM reads | Address | Since |
+|---|---|---|
+| signed clients and their agreements | `/api/integration/v1` (the same feed OCS reads) | 5.4 |
+| envelope activity: prepared, sent, viewed, signed, declined, voided, expired | `/api/integration/crm/v1/envelopes` | this package |
+
+The second address is the only new code: one new file, `apps/agreements/crm_activity.py`, and two lines in `portal.py`
+that switch it on. It only reads. It has no database migration, no new table, no new column and no background job. It
+answers only to a valid integration token, with the same checks as the OCS feed. Test envelopes, test clients and
+templates are never listed, and an erased client is listed without any details. The OCS feed is byte for byte the same
+as before, and OCS keeps its own token.
+
+Connecting the CRM (once, after the update):
+1. Sign in here as Super Admin. **Admin › Integrations**: type the name `CRM`, then **Create token**. Copy it; it is not shown
+   again. Use a separate token for the CRM so it can be revoked without touching OCS.
+2. In the CRM, sign in as Super Admin. **Admin › Connections › TFS Agreements**: address
+   `https://legal.24-7consultancy.cloud`, paste the token, **Test**, then **Save** in **Preview** mode. Preview only
+   shows what the CRM would match; nothing changes in either system. Switch to **Live** when the matches look right.
+3. Revoking the `CRM` token here stops the link at once. The CRM then pauses the link and shows why; it does not retry
+   with a refused token.
+
+Optional, recommended: the integration feeds limit refused tokens to 30 per address in 15 minutes. Behind Caddy every
+caller has Caddy's address, so anyone on the internet sending wrong tokens could briefly block the CRM too (OCS is not
+affected when it reads over `tfsc-link`, not through Caddy). To prevent that, allow `/api/integration/*` through Caddy only
+from the CRM server's public IP address. In the Caddy site block for `legal.24-7consultancy.cloud`, before the
+`reverse_proxy` line:
+```
+@integration_not_crm {
+    path /api/integration/*
+    not remote_ip <CRM server public IP>
+}
+respond @integration_not_crm 404
+```
+Reload Caddy the way you always do. This is a change to Caddy, which this package never touches; skip it if unsure.
+**Only if OCS reads over `tfsc-link`** (the preflight says so). If OCS still reads the feed through the public address,
+put the OCS server's public IP on the same line too (`not remote_ip <CRM IP> <OCS IP>`), or OCS would be cut off.
+
 ## E. Rollback
 
 ```
-cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.2-<date>-<commit>
+cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.3-<date>-<commit>
 sudo ./agreements.sh rollback
 ```
 - It returns to the image recorded in `state/rollback-image` (the one that ran before the update) and checks it still
@@ -152,7 +193,7 @@ migration is already done; the rollback target stays the same).
 This replaces database `tfsc` with the copy: **everything after the copy is lost**. Only with the application stopped
 and only if support asks for it. Run the commands from the release folder (it holds `deploy/agreements-legal/backup-auth.sh`).
 
-Every copy made by this package (5.6.0-legal.2 or later) has a second file beside it, `<copy>.dump.enc.auth`: an
+Every copy made by package 5.6.0-legal.2 or later has a second file beside it, `<copy>.dump.enc.auth`: an
 HMAC-SHA256 over the encrypted copy and its metadata (file name, size, database, time), with a key derived from the
 backup passphrase by PBKDF2-HMAC-SHA256 (random 128-bit salt, 600000 iterations). It proves the copy and its metadata
 were written by someone holding this server's backup passphrase and have not been changed since. **Authentication is checked before anything is decrypted
@@ -161,7 +202,7 @@ or restored.** The passphrase and the keys never appear in a command line or in 
 ### F.1 Authenticated copy (`.auth` file present): the normal procedure
 
 ```
-cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.2-<date>-<commit>
+cd /opt/tfsc-agreements-legal-releases/TFSC-Agreements-Legal-5.6.0-legal.3-<date>-<commit>
 P=tfsc-agreements-legal
 W=$(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=legal-agreements)
 K=$(docker ps -q --filter label=com.docker.compose.project=$P --filter label=com.docker.compose.service=agreements-worker)

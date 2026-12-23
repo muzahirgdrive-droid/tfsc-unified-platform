@@ -1,5 +1,29 @@
 # Change log: TFSC Agreements, production package for legal.24-7consultancy.cloud
 
+## Package 5.6.0-legal.3 (TFSC Agreements 5.6.0): read-only agreement activity for the TFSC CRM
+
+One addition to 5.6.0-legal.2, so that the TFSC CRM (on its own server) can show "Agreement sent" as soon as an envelope
+goes out here, with nothing typed twice. Nothing else changes: the application version stays 5.6.0, the database stays
+at `0017_team_corrections`, and the OCS feed, its contract, its tokens and its address are the same byte for byte.
+
+- **New file** `apps/agreements/crm_activity.py`: two GET routes under `/api/integration/crm/v1/` (`/meta` and
+  `/envelopes`). They answer only to a valid integration token, checked by the same function as the OCS feed
+  (`integration_v1.authorize`, with its limit on refused tokens). They read envelopes, recipients and clients and write
+  nothing (the token's "last used" time is updated by that same shared check, at most once a minute, as for OCS).
+- **What the CRM sees:** per envelope its reference, status (prepared, sent, viewed, declined, voided, expired,
+  completed), the client's reference, number, name, phone and email, the agreement kinds, and the times it was
+  created, sent, first viewed, completed or closed; per signer the name, email, order and status.
+- **Never shown:** test envelopes, test clients, templates, message bodies, private notes, decline reasons, access
+  codes, signatures, IP addresses, documents. An erased (purged) client is listed with no details.
+- **`portal.py`:** two lines after `integration_v1.install(app)` switch the module on. No other line changed.
+- No migration, no table, no column, no background job, no change to any screen, to Caddy, PostgreSQL, ClamAV, backups
+  or volumes.
+
+Files: `apps/agreements/crm_activity.py` (new), `apps/agreements/portal.py` (2 lines), `VERSION`
+(`build 5.6.0-legal.3`), `prod.conf` (`PACKAGE_BUILD=5.6.0-legal.3`), UPDATE-AND-ROLLBACK.md (= START-HERE.md, new
+section D.2), CHANGELOG-LEGAL.md, VALIDATION-REPORT.md. `apps/agreements/HANDOFF-MANIFEST.sha256` is an older handoff
+list that no script reads; it is left as it was.
+
 ## Package 5.6.0-legal.2 (TFSC Agreements 5.6.0): authenticated pre-update copies
 
 A maintenance correction of 5.6.0-legal.1, limited to the encrypted pre-update copy. The application, migrations,

@@ -1,3 +1,31 @@
+# Validation report: package 5.6.0-legal.3 (TFSC Agreements 5.6.0) for legal.24-7consultancy.cloud
+
+## 00. Package 5.6.0-legal.3: read-only agreement activity for the TFSC CRM (sandbox; nothing was run on your VPS)
+
+Only `crm_activity.py` (new) and two lines in `portal.py` differ from 5.6.0-legal.2 in the application (CHANGELOG-LEGAL.md).
+Rehearsed with Docker: PostgreSQL 16, the database migrated by the application itself to `0017_team_corrections`, made-up
+clients and envelopes (sent, viewed, completed, voided, draft, a practice envelope, a practice client, an erased client),
+one integration token, and Caddy in front passing the production host name, as on the server. The legal.2 and legal.3
+images were built from the two packages with the same Dockerfile, except that this sandbox had to fetch the Python base
+image from Google's Docker Hub mirror and the Debian packages over HTTPS (its network allows nothing else). Your server
+builds with the package's own Dockerfile, unchanged.
+
+| # | Test | Result |
+|---|---|---|
+| 1 | Same database, legal.2 then legal.3 | started without any migration; revision stays `0017_team_corrections` |
+| 2 | OCS feed unchanged | `/meta`, `/changes`, `/catalog` and `/clients/{ref}` answered by legal.3 are identical to legal.2 (only the `generated_at` clock differs) |
+| 3 | Nothing written | a full data dump (every table except tokens, throttle, sessions and audit) and the schema dump are identical before and after every call to the new routes, and again after the CRM synced from it; audit rows: 0 |
+| 4 | What is listed | the 5 real envelopes; the practice envelope and the practice client's envelope never; "delivered" for an envelope opened by its signer; the erased client with no number, name, phone, email or people |
+| 5 | What is never sent | message, private notes, close reason, access codes, IP addresses, user agents, signatures and documents: absent from the answers |
+| 6 | Paging | one envelope per page from the start: all 5 once each, in order of change, none repeated; reading on from the last position returns nothing new |
+| 7 | Refusals | no token 401, wrong token 401, unknown route 404, bad `since`/`after`/`limit` 400, POST 405, wrong host name (not through the domain) 403, through Caddy with the domain 200 |
+| 8 | Refused-token limit | shared with the OCS feed: after 30 refused tokens from one address both feeds answer 429 for that address (as in 5.3 to 5.6.0-legal.2); see UPDATE-AND-ROLLBACK.md D.2 |
+| 9 | The CRM against this container | CRM 1.5.0 (its test build) read both feeds through Caddy: Preview matched 3 follow-ups and changed nothing; Live marked Agreement sent and Agreement viewed and made one sign-up waiting for verification from the signed Services agreement; a second run changed nothing |
+| 10 | Rollback | legal.2 started again on the same database: OCS feed 200, the new routes 404 |
+| 11 | Checks | `validate-release.sh`: RELEASE CHECK PASSED, 30 passed, 0 warnings (ShellCheck run) |
+
+---
+
 # Validation report: package 5.6.0-legal.2 (TFSC Agreements 5.6.0) for legal.24-7consultancy.cloud
 
 ## 0. Package 5.6.0-legal.2: authenticated pre-update copies (sandbox; nothing was run on your VPS)
